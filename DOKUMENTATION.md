@@ -52,19 +52,28 @@ zwischen den Boards ausser einer gemeinsamen RUN-Leitung.
 
 ```
 common/        gemeinsame Header und PIO-Programme
-  packet.h       Paketgeometrie, Token, Pinbelegung der Links
+  packet.h       Paketgeometrie, Token, Pinbelegung, Hilfsfunktionen
   link_config.h  PIO-Taktteiler (LINK_CLKDIV)
   link_tx.pio    Link-Sender (Quelle)
   link_rx.pio    Link-Empfaenger (Senke)
-  bench.h        Einzelpfad-Benchmark: Pfade, Uhr, Slots
+  slot.h         gemeinsamer Zeitplan: Uhr, Slots, Sendefenster
+  bericht.h      Uebergabe der Slotberichte an Kern 1, Konsole
+  bench.h        Einzelpfad-Benchmark: Pfade
   workload.h     Lastbetrieb: Laststufen, Routentabellen, Nutzlast
   nodetest.h     Knotentest: Konfigurationen, Zubringer-/Abflusswege
 source/        Firmware Quelle 0000
+  main.c           Start
+  quelle.c/.h      Hardware: vier Sende-SMs, RUN-Leitung
+  modus_*.c        je Testmodus eine Datei
 transit/       Firmware Transitknoten (ein Code, Adresse per Define)
+  main.c           Start
+  knoten.c/.h      Hardware: Router, Eingangsstufen, Einspeiser
+  modus_*.c        je Testmodus eine Datei
   input_stage.pio  Eingangsstufe (PIO0)
   injector.pio     Einspeiser / Token-Weiterreicher (PIO0)
   cube_router.pio  Router (PIO1)
 sink/          Firmware Senke 1111
+  main.c, senke.c/.h, modus_*.c   wie oben
 tools/         Flashen, Mitschneiden, Auswerten
 messungen/     Rohprotokolle und Auswertungen je Lauf (lokal)
 README.md      Einstieg und Schnellstart
@@ -128,7 +137,7 @@ dabei echte Pegel und duerfen deshalb nirgends angeschlossen sein.
   Richtung), an den RUN-Pins aller 15 anderen Boards.
 - Die Quelle haengt **nicht** selbst an der Leitung, sonst wuerde sie
   sich mit zuruecksetzen.
-- Impuls 20 ms (`RESET_PULSE_MS`). Slot 0 beginnt `BENCH_EPOCH_MS`
+- Impuls 20 ms (`RESET_PULSE_MS`). Slot 0 beginnt `SLOT_EPOCH_MS`
   = 8 s nach dem Loslassen (Zeit fuer die USB-Neuanmeldung am PC).
 - Ausgeloest durch ein `r` auf der USB-Konsole der Quelle
   (`tools/cube reset`, automatisch durch `tools/bench` und
@@ -158,7 +167,7 @@ anderen Boards. Dazu verbindet eine gemeinsame Masse alle 16 Boards.
 
 Eine Zeile je Kante, vier Adern plus Masse. In Klammern stehen die
 physischen Pins des Pico. Die Liste folgt aus denselben Regeln wie die
-Firmware (`packet.h`, `transit/main.c`) und deckt sich mit dem
+Firmware (`packet.h`, `transit/knoten.c`) und deckt sich mit dem
 Aufbauplan, nach dem verkabelt wurde.
 
 Zwei Stolperfallen beim Stecken:
@@ -352,7 +361,7 @@ Transitknoten**. Ungueltige Tokens zeigen auf LOCAL, damit die
 PIO0, 4 SMs mit `link_rx`, je Eingang eine, jede mit eigener FIFO.
 Keine Arbitrierung; die CPU liest reihum.
 
-### Neuaufsetzen (`bench_rearm`)
+### Neuaufsetzen (`quelle_rearm`, `knoten_rearm`, `senke_rearm`)
 
 Zu Beginn jedes Slots setzt jeder Knoten alle SMs neu auf: deaktivieren,
 FIFOs leeren, Restart, Pins in Ruhelage, Einsprung setzen, **alle acht
@@ -440,16 +449,18 @@ ART 0 = lokal bei X, 1 = durch X zur Senke, 2 = von X eingespeist
 
 | Konstante        | Wert    | Datei      |
 |------------------|---------|------------|
-| `BENCH_SLOT_MS`  | 2000    | `bench.h`  |
-| `BENCH_START_MS` | 100     | `bench.h`  |
-| `BENCH_GUARD_MS` | 400     | `bench.h`  |
-| `BENCH_EPOCH_MS` | 8000    | `bench.h`, Vorlauf nach Reset fuer den Host |
+| `SLOT_MS`        | 2000    | `slot.h`   |
+| `SLOT_START_MS`  | 100     | `slot.h`   |
+| `SLOT_GUARD_MS`  | 400     | `slot.h`   |
+| `SLOT_EPOCH_MS`  | 8000    | `slot.h`, Vorlauf nach Reset fuer den Host |
 
-Alle sind per `#ifndef` ueberschreibbar. `tools/bench` liest sie aus
-`bench.h`.
+Alle sind per `#ifndef` ueberschreibbar. `tools/bench` und
+`tools/langzeit.py` lesen sie aus `slot.h`.
 
-Slot-Grenzen werden je Slot einmal als absolute Zeitpunkte berechnet
-(`bench_slot_end_us`), weil der Cortex-M0+ keinen Dividierer hat.
+`slot_pos()` liefert die Slotnummer, `slot_window()` die Grenzen des
+Slots als absolute Zeitpunkte. Diese werden je Slot einmal berechnet,
+weil der Cortex-M0+ keinen Dividierer hat; in den Schleifen steht dann
+nur noch ein Vergleich (`slot_sending()`).
 
 ---
 
@@ -460,7 +471,14 @@ Welcher Test laeuft, entscheidet die Firmware zur Uebersetzungszeit.
 sein** -- jeder leitet den Zeitplan unabhaengig ab, ein Board im
 falschen Modus zeigt keinen Fehler, sondern nur Leere.
 
-Vorrang in `cube_stdio()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
+Jede Firmware hat je Modus eine Datei `modus_bench.c`,
+`modus_workload.c`, `modus_nodetest.c`; `cube_firmware()` in
+`CMakeLists.txt` bindet nur die des gewaehlten Modus ein. Die Modi
+sprechen ueber eine kleine Hardware-Schicht (`quelle.h`, `knoten.h`,
+`senke.h`) mit den PIO-Bloecken und geben ihre Slotberichte ueber
+`bericht.h` an Kern 1.
+
+Vorrang in `cube_firmware()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
 Einzelpfad-Benchmark (Standard, wenn nichts gesetzt ist).
 
 ### 7.1 CMake-Optionen
@@ -842,7 +860,7 @@ Auswertung braucht keinen Zustand aus anderen Zeilen.
 ### 9.4 Einschraenkungen der Messumgebung
 
 - 16 USB-CDC-Geraete gleichzeitig; nach dem Reset brauchen sie
-  Sekunden zum Wiederanmelden (`BENCH_EPOCH_MS` = 8 s).
+  Sekunden zum Wiederanmelden (`SLOT_EPOCH_MS` = 8 s).
 - BOOTSEL-Seriennummer nicht eindeutig (dieselbe bei mehreren
   Boards) -> Zuordnung nur ueber den Port.
 - Ein Pfad ist nur messbar, wenn sein **Ziel** mitschneidet.
@@ -1004,9 +1022,10 @@ Beides hat das Programm ohne Messverlust abgefangen.
 - [x] Alten Kantendurchlauf und die Zwei-Board-Vorstufen entfernt
       (2026-10-15). Die Sicherung des Stands davor liegt ausserhalb des
       Projekts.
-- [ ] Code-Ueberarbeitung: `bench_run()` wird im Last- und Knotenmodus
-      mit uebersetzt, aber nicht benutzt (Compiler-Warnung). Dazu
-      gemeinsame Teile der drei Firmwares zusammenfassen.
+- [x] Code-Ueberarbeitung, Teil 1 (2026-10-22): je Modus eine Datei,
+      Hardware-Schicht je Firmware, gemeinsamer Zeitplan (`slot.h`) und
+      Berichtsuebergabe (`bericht.h`). Baut ohne Warnung mit `-Wall
+      -Wextra`.
 - [ ] Seltene Bitschlupfe auf Router-Kanten in D3 (`0100 -> 1100`,
       `0011 -> 1011`, ~1e-9, nur in Saettigung) eingrenzen, siehe 10.5.
 - [x] Langzeitlauf mit periodischem Reset: `tools/langzeit.py` (8.6).

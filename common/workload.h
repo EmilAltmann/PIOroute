@@ -5,7 +5,6 @@
 #include <stdbool.h>
 
 #include "packet.h"
-#include "bench.h"
 
 /*
  * ============================================================
@@ -325,7 +324,7 @@ static inline uint32_t wl_template(
     uint slot = 0;
 
     for (uint h = 0; h < k; ++h) {
-        word |= reverse_token(bench_token_for(addr, dims[h]))
+        word |= reverse_token(token_for(addr, dims[h]))
                 << (TOKEN_BITS * slot++);
         addr |= 1u << dims[h];
     }
@@ -340,29 +339,8 @@ static inline uint32_t wl_template(
 }
 
 /* ------------------------------------------------------------ */
-/* Uhr und Zufall                                                */
+/* Zufall                                                        */
 /* ------------------------------------------------------------ */
-
-static inline void wl_now(uint64_t t_us, bench_time_t *out)
-{
-    const uint64_t ms = t_us / 1000u;
-
-    if (ms < BENCH_EPOCH_MS) {
-        out->global = -1;
-        out->slot = 0;
-        out->pass = 0;
-        out->in_slot_ms = (uint32_t) ms;
-        return;
-    }
-
-    const uint64_t e = ms - BENCH_EPOCH_MS;
-    const uint64_t g = e / BENCH_SLOT_MS;
-
-    out->global = (int32_t) g;
-    out->slot = (uint16_t) (g % WL_SLOTS);
-    out->pass = (uint16_t) (g / WL_SLOTS);
-    out->in_slot_ms = (uint32_t) (e % BENCH_SLOT_MS);
-}
 
 static inline uint32_t wl_rand(uint32_t *s)
 {

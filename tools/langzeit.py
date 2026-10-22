@@ -86,10 +86,10 @@ def konst(datei, name):
     return int(m.group(1))
 
 
-SLOT_S = konst("bench.h", "BENCH_SLOT_MS") / 1000
-FENSTER_S = (konst("bench.h", "BENCH_SLOT_MS") - konst("bench.h", "BENCH_START_MS")
-             - konst("bench.h", "BENCH_GUARD_MS")) / 1000
-EPOCH_S = konst("bench.h", "BENCH_EPOCH_MS") / 1000
+SLOT_S = konst("slot.h", "SLOT_MS") / 1000
+FENSTER_S = (konst("slot.h", "SLOT_MS") - konst("slot.h", "SLOT_START_MS")
+             - konst("slot.h", "SLOT_GUARD_MS")) / 1000
+EPOCH_S = konst("slot.h", "SLOT_EPOCH_MS") / 1000
 SLOTS = konst("workload.h", "WL_LEVELS") * konst("workload.h", "WL_STRATEGIES")
 
 # Nach einem Reset melden sich 15 Boards neu an. In diesem Fenster

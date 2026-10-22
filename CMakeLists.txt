@@ -39,8 +39,9 @@ pico_sdk_init()
 #   CUBE_WORKLOAD=ON  Lastbetrieb Anfrage -> Antwort (common/workload.h)
 #   CUBE_NODETEST=... Knotentest (common/nodetest.h), hat Vorrang
 #
-# Lastbetrieb und Knotentest nutzen die Uhr und die Slots des
-# Benchmarks mit; dessen Code wird deshalb immer mit uebersetzt.
+# Jede Firmware hat je Modus eine Datei modus_<modus>.c; gebunden
+# wird nur die des gewaehlten Modus (cube_firmware() unten). Alle
+# drei teilen sich die Uhr und die Slots aus common/slot.h.
 
 # Lastbetrieb: Anfragen der Quelle, Antworten aller Knoten an die
 # Senke.
@@ -93,14 +94,29 @@ option(CUBE_LOG_USB  "Debug-Ausgabe ueber USB-CDC"  ON)
 option(CUBE_LOG_UART "Debug-Ausgabe ueber UART0 (GP0/GP1)" ON)
 set(CUBE_LOG_BAUD 1000000 CACHE STRING "Baudrate der UART-Ausgabe")
 
-function(cube_stdio target)
-    if(NOT CUBE_NODETEST STREQUAL "")
+if(NOT CUBE_NODETEST STREQUAL "")
+    set(CUBE_MODUS nodetest)
+elseif(CUBE_WORKLOAD)
+    set(CUBE_MODUS workload)
+else()
+    set(CUBE_MODUS bench)
+endif()
+message(STATUS "Testmodus: ${CUBE_MODUS}")
+
+# Gemeinsamer Rahmen jeder Firmware: Modusdatei, gemeinsame Header,
+# Parameter des Modus und die Debug-Ausgabe.
+function(cube_firmware target)
+    target_sources(${target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/modus_${CUBE_MODUS}.c)
+
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/common)
+
+    if(CUBE_MODUS STREQUAL "nodetest")
+        target_compile_definitions(${target} PRIVATE NT_DUT=${CUBE_NT_DUT}u)
+    elseif(CUBE_MODUS STREQUAL "workload")
         target_compile_definitions(${target} PRIVATE
-            NODETEST_MODE=1 NT_DUT=${CUBE_NT_DUT}u)
-    elseif(CUBE_WORKLOAD)
-        target_compile_definitions(${target} PRIVATE
-            WORKLOAD_MODE=1 WL_ROT=${CUBE_WL_ROT}u
-            WL_TARGET_MASK=${CUBE_WL_TARGETS}u)
+            WL_ROT=${CUBE_WL_ROT}u WL_TARGET_MASK=${CUBE_WL_TARGETS}u)
         if(CUBE_WL_ECUBE_ONLY)
             target_compile_definitions(${target} PRIVATE WL_ECUBE_ONLY=1)
         endif()

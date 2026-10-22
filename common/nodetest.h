@@ -5,7 +5,6 @@
 #include <stdbool.h>
 
 #include "packet.h"
-#include "bench.h"
 #include "workload.h"   /* wl_template, wl_popcount */
 
 /*
@@ -209,27 +208,6 @@ static inline uint nt_sink_dim(uint x, uint o)
     uint8_t dims[CUBE_DIMENSIONS];
     const uint m = nt_egress_dims(x, o, dims);
     return dims[m - 1u];
-}
-
-static inline void nt_now(uint64_t t_us, uint total, bench_time_t *out)
-{
-    const uint64_t ms = t_us / 1000u;
-
-    if (ms < BENCH_EPOCH_MS) {
-        out->global = -1;
-        out->slot = 0;
-        out->pass = 0;
-        out->in_slot_ms = (uint32_t) ms;
-        return;
-    }
-
-    const uint64_t e = ms - BENCH_EPOCH_MS;
-    const uint64_t g = e / BENCH_SLOT_MS;
-
-    out->global = (int32_t) g;
-    out->slot = (uint16_t) (g % total);
-    out->pass = (uint16_t) (g / total);
-    out->in_slot_ms = (uint32_t) (e % BENCH_SLOT_MS);
 }
 
 #endif /* NODETEST_H */

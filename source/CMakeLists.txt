@@ -1,5 +1,6 @@
 add_executable(cube_source
     main.c
+    quelle.c
 )
 
 target_compile_definitions(cube_source PRIVATE
@@ -7,11 +8,7 @@ target_compile_definitions(cube_source PRIVATE
 )
 
 pico_generate_pio_header(cube_source
-    ${CMAKE_CURRENT_LIST_DIR}/../common/link_tx.pio
-)
-
-target_include_directories(cube_source PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../common
+    ${CMAKE_SOURCE_DIR}/common/link_tx.pio
 )
 
 target_link_libraries(cube_source
@@ -20,6 +17,6 @@ target_link_libraries(cube_source
     pico_multicore
 )
 
-cube_stdio(cube_source)
+cube_firmware(cube_source)
 
 pico_add_extra_outputs(cube_source)

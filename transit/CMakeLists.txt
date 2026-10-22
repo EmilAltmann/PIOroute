@@ -5,7 +5,7 @@
 # die nicht gesetzten -- und patcht es zur Laufzeit ins PIO-Programm.
 
 function(add_transit_node target address product)
-    add_executable(${target} main.c)
+    add_executable(${target} main.c knoten.c)
 
     target_compile_definitions(${target} PRIVATE
         USBD_PRODUCT="${product}"
@@ -19,12 +19,9 @@ function(add_transit_node target address product)
     pico_generate_pio_header(${target}
         ${CMAKE_CURRENT_LIST_DIR}/injector.pio)
 
-    target_include_directories(${target} PRIVATE
-        ${CMAKE_CURRENT_LIST_DIR}/../common)
-
     target_link_libraries(${target} pico_stdlib hardware_pio pico_multicore)
 
-    cube_stdio(${target})
+    cube_firmware(${target})
 
     pico_add_extra_outputs(${target})
 endfunction()

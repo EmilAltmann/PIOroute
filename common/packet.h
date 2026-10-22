@@ -47,6 +47,9 @@
  * mit drei Ausgaengen nicht in einen PIO-Block.
  */
 
+#define SOURCE_ADDRESS      0x0u
+#define SINK_ADDRESS        0xFu
+
 #define PACKET_TOTAL_BITS   32
 #define TOKEN_BITS          2
 #define CUBE_DIMENSIONS     4
@@ -100,6 +103,29 @@ static inline uint target_dimension(uint address, uint token)
     return LOCAL_TARGET;    /* erster Index hinter den Ausgaengen */
 }
 
+/*
+ * Welcher Token-Index fuehrt von addr in Dimension dim?
+ *
+ * Ausgaenge sind die noch nicht gesetzten Bits, aufsteigend
+ * gezaehlt -- dieselbe Regel wie in der Sprungtabelle des Routers.
+ */
+static inline uint token_for(uint addr, uint dim)
+{
+    uint index = 0;
+
+    for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
+        if (addr & (1u << d)) {
+            continue;
+        }
+        if (d == dim) {
+            return index;
+        }
+        index++;
+    }
+
+    return CUBE_DIMENSIONS;     /* unerreichbar */
+}
+
 /* Token, das an diesem Knoten zur lokalen Zustellung fuehrt. */
 static inline uint local_token(uint address)
 {
@@ -112,6 +138,34 @@ static inline uint local_token(uint address)
     }
 
     return outputs;
+}
+
+/*
+ * Bitumkehr in konstanter Zeit.
+ *
+ * Der Router baut seinen ISR per Shift-LEFT auf, das erste
+ * empfangene Bit liegt also oben. Die Schleifenvariante kostet
+ * rund 130 Takte -- bei 55000 Paketen je Sekunde ist der
+ * Empfaenger damit spuerbar mit Rechnen statt mit Empfangen
+ * beschaeftigt, und genau das wuerde die Messung verfaelschen.
+ */
+static inline uint32_t reverse32(uint32_t v)
+{
+    v = ((v >> 1) & 0x55555555u) | ((v & 0x55555555u) << 1);
+    v = ((v >> 2) & 0x33333333u) | ((v & 0x33333333u) << 2);
+    v = ((v >> 4) & 0x0f0f0f0fu) | ((v & 0x0f0f0f0fu) << 4);
+    v = ((v >> 8) & 0x00ff00ffu) | ((v & 0x00ff00ffu) << 8);
+
+    return (v >> 16) | (v << 16);
+}
+
+/* Adresse als vier Ziffern, z.B. "0110"; buf braucht 5 Zeichen. */
+static inline void addr_str(uint addr, char *buf)
+{
+    for (int b = CUBE_DIMENSIONS - 1; b >= 0; --b) {
+        *buf++ = ((addr >> b) & 1u) ? '1' : '0';
+    }
+    *buf = '\0';
 }
 
 /*

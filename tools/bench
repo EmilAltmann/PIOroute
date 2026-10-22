@@ -35,19 +35,20 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAP="$ROOT/tools/boards.map"
-BENCH_H="$ROOT/common/bench.h"
+COMMON="$ROOT/common"
 PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
 
+# Konstante aus einem Header in common/ lesen: konst <datei> <name>
 konst() {
-    sed -n "s/^#define $1[[:space:]]\+\([0-9]\+\)u\?.*/\1/p" "$BENCH_H" \
+    sed -n "s/^#define $2[[:space:]]\+\([0-9]\+\)u\?.*/\1/p" "$COMMON/$1" \
         | head -1
 }
 
-SLOT_MS="$(konst BENCH_SLOT_MS)"
-START_MS="$(konst BENCH_START_MS)"
-GUARD_MS="$(konst BENCH_GUARD_MS)"
-EPOCH_MS="$(konst BENCH_EPOCH_MS)"
-PFADE="$(konst BENCH_PATHS)"
+SLOT_MS="$(konst slot.h SLOT_MS)"
+START_MS="$(konst slot.h SLOT_START_MS)"
+GUARD_MS="$(konst slot.h SLOT_GUARD_MS)"
+EPOCH_MS="$(konst slot.h SLOT_EPOCH_MS)"
+PFADE="$(konst bench.h BENCH_PATHS)"
 SEND_MS=$(( SLOT_MS - START_MS - GUARD_MS ))
 RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
 
