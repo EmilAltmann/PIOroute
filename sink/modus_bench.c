@@ -9,7 +9,10 @@
 #include "bericht.h"
 #include "senke.h"
 
-/*
+/**
+ * @file sink/modus_bench.c
+ * @brief Einzelpfad-Benchmark, Senke: Ziel von 64 der 152 Pfade.
+ *
  * ============================================================
  * Einzelpfad-Benchmark -- Senkenseite
  * ============================================================
@@ -25,6 +28,9 @@
  * Schalter.
  */
 
+/**
+ * @brief Slotbericht der Senke, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
@@ -33,13 +39,16 @@ typedef struct {
     uint32_t gaps;
     int32_t  first;
     uint32_t stray;
-    uint32_t stray_mask;    /* Kennungen der fremden Pakete */
-    uint32_t stray_dim;     /* Eingaenge, auf denen sie ankamen */
+    uint32_t stray_mask;    /**< Kennungen der fremden Pakete */
+    uint32_t stray_dim;     /**< Eingaenge, auf denen sie ankamen */
 } bericht_t;
 
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

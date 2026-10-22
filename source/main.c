@@ -6,8 +6,10 @@
 #include "bericht.h"
 #include "quelle.h"
 
-/*
- * Quelle, Adresse 0000: Start und Auswahl des Testmodus.
+/**
+ * @file source/main.c
+ * @brief Quelle, Adresse 0000: Start und Auswahl des Testmodus.
+ *
  *
  * Welcher Modus laeuft, legt CMake fest, indem es genau eine der
  * Dateien modus_*.c dazubindet (siehe cube_firmware() in

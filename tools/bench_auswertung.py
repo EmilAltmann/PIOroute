@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Auswertung des Einzelpfad-Benchmarks.
+"""Auswertung des Einzelpfad-Benchmarks.
 
 Liest die mitgeschnittenen Konsolenausgaben aller Boards und setzt
 daraus eine Messreihe ueber alle 152 gerichteten Pfade zusammen.
@@ -28,11 +27,27 @@ SINK = 0xF
 # ------------------------------------------------------------
 
 def free_dims(addr):
+    """Freie Dimensionen einer Adresse, aufsteigend (wie bench_free_dims()).
+
+    Args:
+        addr: Adresse 0..15.
+
+    Returns:
+        Liste der Dimensionen, deren Bit 0 ist.
+    """
     return [d for d in range(DIMS) if not (addr >> d) & 1]
 
 
 def tuples(pool, k):
-    """Geordnete k-Tupel in derselben Rangfolge wie bench_tuple()."""
+    """Geordnete k-Tupel in derselben Rangfolge wie bench_tuple().
+
+    Args:
+        pool: Auswahl (freie Dimensionen).
+        k: Laenge der Tupel.
+
+    Returns:
+        Liste aller Tupel, Index = Rang.
+    """
     out = []
     n = 1
     for i in range(k):
@@ -50,6 +65,15 @@ def tuples(pool, k):
 
 
 def token_for(addr, dim):
+    """Token-Index von addr in Dimension dim (wie token_for() in packet.h).
+
+    Args:
+        addr: Adresse vor der Kante.
+        dim: Dimension der Kante.
+
+    Returns:
+        Token-Index, oder DIMS, wenn dim kein Ausgang ist.
+    """
     index = 0
     for d in range(DIMS):
         if (addr >> d) & 1:
@@ -61,10 +85,23 @@ def token_for(addr, dim):
 
 
 def local_token(addr):
+    """Token fuer lokale Zustellung an addr.
+
+    Args:
+        addr: Adresse.
+
+    Returns:
+        Anzahl der Ausgaenge.
+    """
     return sum(1 for d in range(DIMS) if not (addr >> d) & 1)
 
 
 def build_paths():
+    """Alle 152 Pfade in der Reihenfolge von bench_path_at().
+
+    Returns:
+        Liste von Dicts mit start, target, hops, dims, nodes, tokens_used.
+    """
     paths = []
     for a in range(16):
         pool = free_dims(a)
@@ -91,6 +128,14 @@ PATHS = build_paths()
 
 
 def weg(p):
+    """Pfad als Text.
+
+    Args:
+        p: Pfad aus PATHS.
+
+    Returns:
+        z.B. '0000>0010>0011'.
+    """
     return ">".join(adr(n) for n in p["nodes"])
 
 
@@ -99,6 +144,16 @@ def weg(p):
 # ------------------------------------------------------------
 
 def parse(verzeichnis):
+    """Protokolle eines Messverzeichnisses lesen, je Board ab dem letzten Neustart.
+
+    Args:
+        verzeichnis: Messverzeichnis mit <adresse>.log je Board.
+
+    Returns:
+        Tupel (mess, tx, stray, header, verworfen): BENCH-Zeilen je Slot,
+        BENCHTX-Zeilen je Slot, Liste der BENCHSTRAY-Zeilen, je Board ob
+        ab Neustart gelesen wurde, und Boards ohne Neustartmarke.
+    """
     mess = {}          # slot -> liste von messungen
     tx = {}            # slot -> liste von senderberichten
     stray = []
@@ -174,10 +229,23 @@ def parse(verzeichnis):
 # ------------------------------------------------------------
 
 def kennungen_text(maske):
+    """Bitmaske von Absenderkennungen als Text.
+
+    Args:
+        maske: Bitmaske ueber die Adressen.
+
+    Returns:
+        Adressen, kommagetrennt.
+    """
     return ",".join(adr(m) for m in range(16) if maske >> m & 1)
 
 
 def main():
+    """Auswertung ausgeben und benchmark.csv schreiben.
+
+    Returns:
+        0 bei Erfolg, 1 ohne verwertbare Messungen.
+    """
     if len(sys.argv) < 2:
         print("Aufruf: bench_auswertung.py <verzeichnis> [sendefenster_ms]")
         return 1

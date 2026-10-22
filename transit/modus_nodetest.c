@@ -10,7 +10,10 @@
 #include "bericht.h"
 #include "knoten.h"
 
-/*
+/**
+ * @file transit/modus_nodetest.c
+ * @brief Knotentest, Transitknoten: als Pruefling zaehlen und einspeisen.
+ *
  * ============================================================
  * Knotentest -- Transitknoten
  * ============================================================
@@ -26,14 +29,17 @@
  * Richtung schickt.
  */
 
+/**
+ * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
     bool     dut;
-    uint32_t rx[CUBE_DIMENSIONS];       /* lokal empfangen je Eingang */
+    uint32_t rx[CUBE_DIMENSIONS];       /**< lokal empfangen je Eingang */
     uint32_t gaps[CUBE_DIMENSIONS];
     int32_t  first[CUBE_DIMENSIONS];
-    uint32_t inj[CUBE_DIMENSIONS];      /* eingespeist je Ausgang */
+    uint32_t inj[CUBE_DIMENSIONS];      /**< eingespeist je Ausgang */
     uint32_t inj_full;
     uint32_t stray;
     int32_t  first_err;
@@ -45,6 +51,9 @@ typedef struct {
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

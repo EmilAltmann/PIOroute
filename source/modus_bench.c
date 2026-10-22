@@ -9,7 +9,10 @@
 #include "bericht.h"
 #include "quelle.h"
 
-/*
+/**
+ * @file source/modus_bench.c
+ * @brief Einzelpfad-Benchmark, Quellseite: sendet die Pfade, die in 0000 beginnen.
+ *
  * ============================================================
  * Einzelpfad-Benchmark -- Quellseite
  * ============================================================
@@ -23,17 +26,23 @@
  * rechnet jeder denselben Zeitplan aus -- ohne Steuerkanal.
  */
 
+/**
+ * @brief Slotbericht der Quelle, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
     uint32_t sent;
-    uint32_t full;      /* wie oft die Sende-FIFO voll war */
-    uint32_t loops;     /* Durchlaeufe der Sendeschleife */
+    uint32_t full;      /**< wie oft die Sende-FIFO voll war */
+    uint32_t loops;     /**< Durchlaeufe der Sendeschleife */
 } bericht_t;
 
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben, Neustartmarken setzen, Konsole lesen.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

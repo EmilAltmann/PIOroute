@@ -6,8 +6,10 @@
 #include "bericht.h"
 #include "knoten.h"
 
-/*
- * Transitknoten: Start und Auswahl des Testmodus.
+/**
+ * @file transit/main.c
+ * @brief Transitknoten: Start und Auswahl des Testmodus.
+ *
  *
  * Welcher Modus laeuft, legt CMake fest, indem es genau eine der
  * Dateien modus_*.c dazubindet (siehe cube_firmware() in

@@ -1,7 +1,10 @@
 #ifndef PACKET_H
 #define PACKET_H
 
-/*
+/**
+ * @file packet.h
+ * @brief Paketgeometrie, Routing-Token und Pinbelegung der Links.
+ *
  * Paketgeometrie des gerichteten 4D-Hypercubes.
  *
  * JEDER Link fuehrt genau 32 Bit -- unabhaengig von der Hop-Tiefe.
@@ -67,12 +70,17 @@
  */
 #define RELAY_BITS (LINK_BITS + TOKEN_BITS)
 
-/*
+/**
+ * @brief Dreht die beiden Bits eines Routing-Tokens.
+ *
  * Das Token laeuft MSB-first ueber die Leitung, weil der Empfaenger
  * per Shift-left aufbaut und es so in den unteren Bits landet --
  * dort, wo OUT PC es direkt als Sprungtabellenindex nimmt. Alles
  * andere laeuft LSB-first, deshalb muss das Token beim Erzeugen
  * gedreht werden.
+ *
+ * @param token Token-Index 0..3.
+ * @return Das Token mit vertauschten Bits, so wie es ins Paketwort gehoert.
  */
 static inline uint32_t reverse_token(uint32_t token)
 {
@@ -87,6 +95,17 @@ static inline uint32_t reverse_token(uint32_t token)
  */
 #define LOCAL_TARGET 0xFFu
 
+/**
+ * @brief Ziel eines Tokens an einem Knoten.
+ *
+ * Die Zielliste ergibt sich allein aus der Adresse: aufsteigend die
+ * Dimensionen, in denen das Adressbit 0 ist, danach LOCAL.
+ *
+ * @param address Adresse des Knotens.
+ * @param token   Token-Index 0..3.
+ * @return Dimension des Ausgangs, oder ::LOCAL_TARGET fuer lokale
+ *         Zustellung (der erste Index hinter den Ausgaengen).
+ */
 static inline uint target_dimension(uint address, uint token)
 {
     uint index = 0;
@@ -103,11 +122,16 @@ static inline uint target_dimension(uint address, uint token)
     return LOCAL_TARGET;    /* erster Index hinter den Ausgaengen */
 }
 
-/*
- * Welcher Token-Index fuehrt von addr in Dimension dim?
+/**
+ * @brief Welcher Token-Index fuehrt von einem Knoten in eine Dimension?
  *
  * Ausgaenge sind die noch nicht gesetzten Bits, aufsteigend
  * gezaehlt -- dieselbe Regel wie in der Sprungtabelle des Routers.
+ *
+ * @param addr Adresse des Knotens vor der Kante.
+ * @param dim  Dimension der Kante; das Adressbit muss 0 sein.
+ * @return Token-Index 0..2, oder ::CUBE_DIMENSIONS, wenn dim kein
+ *         Ausgang dieses Knotens ist.
  */
 static inline uint token_for(uint addr, uint dim)
 {
@@ -126,7 +150,12 @@ static inline uint token_for(uint addr, uint dim)
     return CUBE_DIMENSIONS;     /* unerreichbar */
 }
 
-/* Token, das an diesem Knoten zur lokalen Zustellung fuehrt. */
+/**
+ * @brief Token, das an einem Knoten zur lokalen Zustellung fuehrt.
+ *
+ * @param address Adresse des Knotens.
+ * @return Anzahl seiner Ausgaenge -- LOCAL folgt direkt dahinter.
+ */
 static inline uint local_token(uint address)
 {
     uint outputs = 0;
@@ -140,14 +169,17 @@ static inline uint local_token(uint address)
     return outputs;
 }
 
-/*
- * Bitumkehr in konstanter Zeit.
+/**
+ * @brief Bitumkehr eines 32-Bit-Worts in konstanter Zeit.
  *
  * Der Router baut seinen ISR per Shift-LEFT auf, das erste
  * empfangene Bit liegt also oben. Die Schleifenvariante kostet
  * rund 130 Takte -- bei 55000 Paketen je Sekunde ist der
  * Empfaenger damit spuerbar mit Rechnen statt mit Empfangen
  * beschaeftigt, und genau das wuerde die Messung verfaelschen.
+ *
+ * @param v Wort.
+ * @return v mit umgekehrter Bitreihenfolge.
  */
 static inline uint32_t reverse32(uint32_t v)
 {
@@ -159,7 +191,12 @@ static inline uint32_t reverse32(uint32_t v)
     return (v >> 16) | (v << 16);
 }
 
-/* Adresse als vier Ziffern, z.B. "0110"; buf braucht 5 Zeichen. */
+/**
+ * @brief Adresse als vier Ziffern, z.B. "0110".
+ *
+ * @param addr Adresse 0..15.
+ * @param buf  Ziel, mindestens 5 Zeichen.
+ */
 static inline void addr_str(uint addr, char *buf)
 {
     for (int b = CUBE_DIMENSIONS - 1; b >= 0; --b) {
@@ -186,6 +223,12 @@ static inline void addr_str(uint addr, char *buf)
 #define LINK_PIN_BASE   2
 #define LINK_PIN_STRIDE 4
 
+/**
+ * @brief GPIO-Nummern eines Links in Dimension d.
+ *
+ * LINK_DATA, LINK_STROBE, LINK_SELECT und LINK_READY liefern die vier
+ * aufeinanderfolgenden Pins des kanonischen Blocks (siehe oben).
+ */
 #define LINK_DATA(d)   (LINK_PIN_BASE + LINK_PIN_STRIDE * (d))
 #define LINK_STROBE(d) (LINK_DATA(d) + 1)
 #define LINK_SELECT(d) (LINK_DATA(d) + 2)

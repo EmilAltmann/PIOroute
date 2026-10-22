@@ -10,7 +10,10 @@
 #include "bericht.h"
 #include "quelle.h"
 
-/*
+/**
+ * @file source/modus_nodetest.c
+ * @brief Knotentest, Quellseite: je Eingang des Pruefling ein Zubringerstrom.
+ *
  * ============================================================
  * Knotentest -- Quelle befeuert alle Eingaenge des Pruefling
  * ============================================================
@@ -22,16 +25,22 @@
  * Eingaengen gleichzeitig Last.
  */
 
+/**
+ * @brief Slotbericht der Quelle, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
-    uint32_t full;              /* wie oft eine Sende-FIFO voll war */
-    uint32_t sent[NT_STREAMS];  /* gesendet je Strom */
+    uint32_t full;              /**< wie oft eine Sende-FIFO voll war */
+    uint32_t sent[NT_STREAMS];  /**< gesendet je Strom */
 } bericht_t;
 
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben, Neustartmarken setzen, Konsole lesen.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

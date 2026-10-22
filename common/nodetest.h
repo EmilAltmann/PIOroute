@@ -7,7 +7,10 @@
 #include "packet.h"
 #include "workload.h"   /* wl_template, wl_popcount */
 
-/*
+/**
+ * @file nodetest.h
+ * @brief Knotentest: Konfigurationen, Zubringer- und Abflusswege, Nutzlast.
+ *
  * ============================================================
  * Knotentest: einen einzelnen Knoten unter Volllast pruefen
  * ============================================================
@@ -78,24 +81,49 @@
 
 static const uint8_t nt_local_pct[3] = { 0u, 50u, 100u };
 
+/**
+ * @brief Konfiguration eines Knotentest-Slots.
+ */
 typedef struct {
-    uint8_t dut;        /* Pruefling */
-    uint8_t inmask;     /* aktive Eingaenge, als Dimensionsbits */
-    uint8_t local_pct;  /* Anteil lokal zugestellter Zubringerpakete */
-    uint8_t inject;     /* speist X selbst ein? */
+    uint8_t dut;        /**< Pruefling */
+    uint8_t inmask;     /**< aktive Eingaenge, als Dimensionsbits */
+    uint8_t local_pct;  /**< Anteil lokal zugestellter Zubringerpakete */
+    uint8_t inject;     /**< speist X selbst ein? */
 } nt_cfg_t;
 
+/**
+ * @brief Nummer eines Stroms.
+ *
+ * @param kind NT_KIND_LOCAL, NT_KIND_FORWARD oder NT_KIND_INJECT.
+ * @param in   Eingangsdimension beim Pruefling (lokal, weiter).
+ * @param out  Ausgangsdimension beim Pruefling (weiter, eingespeist).
+ * @return Strom 0 .. NT_STREAMS - 1 = [ART:2][EINGANG:2][AUSGANG:2].
+ */
 static inline uint nt_stream(uint kind, uint in, uint out)
 {
     return (kind << 4) | ((in & 3u) << 2) | (out & 3u);
 }
 
+/**
+ * @brief Nutzlast eines Knotentest-Pakets.
+ *
+ * @param stream Strom (nt_stream()).
+ * @param seq    Laufende Nummer im Strom, 18 Bit.
+ * @return [STROM:6][NUMMER:18].
+ */
 static inline uint32_t nt_payload(uint stream, uint32_t seq)
 {
     return ((stream & 63u) << 18) | (seq & NT_SEQ_MASK);
 }
 
-/* Bits einer Adresse aufsteigend; liefert die Anzahl. */
+/**
+ * @brief Gesetzte oder freie Bits einer Adresse, aufsteigend.
+ *
+ * @param x   Adresse.
+ * @param set true: gesetzte Bits (Eingaenge), false: freie (Ausgaenge).
+ * @param out Ziel, ::CUBE_DIMENSIONS Eintraege.
+ * @return Anzahl.
+ */
 static inline uint nt_bits(uint x, bool set, uint8_t *out)
 {
     uint n = 0;
@@ -109,21 +137,47 @@ static inline uint nt_bits(uint x, bool set, uint8_t *out)
     return n;
 }
 
-/* Wie viele Eingangsmasken ein Knoten bekommt: jede einzeln, plus alle. */
+/**
+ * @brief Wie viele Eingangsmasken ein Knoten bekommt.
+ *
+ * @param x Pruefling.
+ * @return Jeder Eingang einzeln, dazu alle zusammen (bei mehr als einem).
+ */
 static inline uint nt_mask_count(uint x)
 {
     const uint k = wl_popcount(x);
     return k > 1u ? k + 1u : k;
 }
 
+/**
+ * @brief Anzahl der Slots eines Pruefling.
+ *
+ * @param x Pruefling.
+ * @return Eingangsmasken x 3 Lokalanteile x 2 (Einspeisen aus/an).
+ */
 static inline uint nt_cfg_count(uint x)
 {
     return nt_mask_count(x) * 3u * 2u;
 }
 
+/**
+ * @brief Erster Pruefling des Durchlaufs.
+ *
+ * @return NT_DUT, oder 1 wenn alle vierzehn geprueft werden.
+ */
 static inline uint nt_first_dut(void) { return NT_DUT ? NT_DUT : 1u; }
+/**
+ * @brief Letzter Pruefling des Durchlaufs.
+ *
+ * @return NT_DUT, oder 14 wenn alle vierzehn geprueft werden.
+ */
 static inline uint nt_last_dut(void)  { return NT_DUT ? NT_DUT : 14u; }
 
+/**
+ * @brief Slots je Durchlauf.
+ *
+ * @return Summe von nt_cfg_count() ueber alle Pruefling.
+ */
 static inline uint nt_slots(void)
 {
     uint n = 0;
@@ -135,6 +189,12 @@ static inline uint nt_slots(void)
     return n;
 }
 
+/**
+ * @brief Konfiguration eines Slots.
+ *
+ * @param slot Slot im Durchlauf.
+ * @param c    Ziel; liegt slot ausserhalb, ist alles 0.
+ */
 static inline void nt_cfg_at(uint slot, nt_cfg_t *c)
 {
     for (uint x = nt_first_dut(); x <= nt_last_dut(); ++x) {
@@ -160,9 +220,15 @@ static inline void nt_cfg_at(uint slot, nt_cfg_t *c)
     c->dut = 0; c->inmask = 0; c->local_pct = 0; c->inject = 0;
 }
 
-/*
- * Zubringer fuer Eingang d von X: Dimensionsfolge 0000 -> X, deren
- * LETZTE Kante d ist. Liefert die Hop-Zahl (popcount(X)).
+/**
+ * @brief Zubringerweg fuer Eingang d von X.
+ *
+ * Dimensionsfolge 0000 -> X, deren LETZTE Kante d ist.
+ *
+ * @param x    Pruefling.
+ * @param d    Eingangsdimension von x.
+ * @param dims Ziel, 4 Eintraege.
+ * @return Hop-Zahl, popcount(x).
  */
 static inline uint nt_feed_dims(uint x, uint d, uint8_t *dims)
 {
@@ -181,9 +247,15 @@ static inline uint nt_feed_dims(uint x, uint d, uint8_t *dims)
     return k;
 }
 
-/*
- * Abfluss ueber Ausgang o von X: Dimensionsfolge X -> 1111, deren
- * ERSTE Kante o ist. Liefert die Hop-Zahl (4 - popcount(X)).
+/**
+ * @brief Abflussweg ueber Ausgang o von X.
+ *
+ * Dimensionsfolge X -> 1111, deren ERSTE Kante o ist.
+ *
+ * @param x    Pruefling.
+ * @param o    Ausgangsdimension von x.
+ * @param dims Ziel, 4 Eintraege.
+ * @return Hop-Zahl, 4 - popcount(x).
  */
 static inline uint nt_egress_dims(uint x, uint o, uint8_t *dims)
 {
@@ -202,7 +274,13 @@ static inline uint nt_egress_dims(uint x, uint o, uint8_t *dims)
     return m;
 }
 
-/* Ueber welchen Senkeneingang der Abfluss ueber o ankommt. */
+/**
+ * @brief Ueber welchen Senkeneingang der Abfluss ueber o ankommt.
+ *
+ * @param x Pruefling.
+ * @param o Ausgangsdimension von x.
+ * @return Dimension der letzten Kante.
+ */
 static inline uint nt_sink_dim(uint x, uint o)
 {
     uint8_t dims[CUBE_DIMENSIONS];

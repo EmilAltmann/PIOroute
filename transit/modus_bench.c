@@ -9,7 +9,10 @@
 #include "bericht.h"
 #include "knoten.h"
 
-/*
+/**
+ * @file transit/modus_bench.c
+ * @brief Einzelpfad-Benchmark, Transitknoten: Sender, Empfaenger oder Durchgang.
+ *
  * ============================================================
  * Einzelpfad-Benchmark -- Transitknoten
  * ============================================================
@@ -30,6 +33,9 @@
  * der Absenderkennung.
  */
 
+/**
+ * @brief Empfangszaehler eines Slots.
+ */
 typedef struct {
     uint32_t rx;
     uint32_t maxseq;
@@ -37,7 +43,7 @@ typedef struct {
     uint32_t lastseq;
     uint32_t stray;
     uint32_t stray_mask;
-    /*
+    /**
      * Die ERSTE gesehene Sequenznummer. Sie trennt zwei
      * Verlustarten, die in einer blossen Zahl gleich aussehen:
      * Steht dort 0, begann der Strom lueckenlos und was fehlt, ging
@@ -45,14 +51,17 @@ typedef struct {
      * Empfaenger den Anfang des Slots verpasst -- ein Problem der
      * Synchronisation, nicht der Uebertragung.
      */
-    int32_t  firstseq;      /* -1 = noch nichts gesehen */
+    int32_t  firstseq;      /**< -1 = noch nichts gesehen */
     bool     first;
 } empfang_t;
 
+/**
+ * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t  slot;
     uint16_t  pass;
-    uint8_t   role;         /* 1 Sender, 2 Empfaenger, 0 Durchgang */
+    uint8_t   role;         /**< 1 Sender, 2 Empfaenger, 0 Durchgang */
     empfang_t rx;
     uint32_t  sent;
     uint32_t  full;
@@ -62,6 +71,9 @@ typedef struct {
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben (BENCHTX, BENCH, BENCHSTRAY).
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;
@@ -120,7 +132,14 @@ static void kern1(void)
     }
 }
 
-/* Lokal zugestellte Pakete abholen und einsortieren. */
+/**
+ * @brief Lokal zugestellte Pakete abholen und einsortieren.
+ *
+ * @param p     Pfad des Slots.
+ * @param is_rx Ist dieser Knoten das Ziel des Pfads?
+ * @param shift Bitposition der Nutzlast (bench_payload_shift()).
+ * @param s     Zaehler des Slots.
+ */
 static void abholen(
     const bench_path_t *p, bool is_rx, uint shift, empfang_t *s
 ) {

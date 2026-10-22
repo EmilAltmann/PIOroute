@@ -80,6 +80,58 @@ README.md      Einstieg und Schnellstart
 DOKUMENTATION.md  dieses Dokument
 ```
 
+### Konventionen im Code
+
+**Sprache.** Kommentare, Docstrings und Bezeichner der Werkzeuge sind
+deutsch, Umlaute als ae/oe/ue/ss. Ausgabeformate der Firmware
+(`BENCH ...`, `WLNODE ...`) sind Schnittstellen zu den Werkzeugen und
+werden nicht nebenbei geaendert.
+
+**Python (`tools/*.py`): Docstrings nach PEP 257 im Google-Stil.**
+Jedes Modul, jede Klasse und jede Funktion hat einen Docstring. Die
+erste Zeile ist ein kurzer Satz; danach bei Bedarf Erlaeuterung und
+die Abschnitte `Args:`, `Returns:`, `Yields:`, `Raises:` (die
+Abschnittsnamen englisch, damit Werkzeuge wie pydoc oder Sphinx sie
+erkennen; der Inhalt deutsch):
+
+```python
+def flashen(adressen, uf2=None, log=print):
+    """Boards nacheinander flashen, die Quelle zuletzt.
+
+    Args:
+        adressen: Liste von Adressen.
+        uf2: Ein Image fuer alle; None nimmt je Board das aus dem Build.
+        log: Ausgabefunktion.
+
+    Returns:
+        Liste der Adressen, die fehlgeschlagen sind; leer bei Erfolg.
+    """
+```
+
+**C (Firmware): Doxygen-Kommentare.** Jede Datei beginnt mit einem
+Block mit `@file` und `@brief`. Jede Funktion, jedes funktionsartige
+Makro und jeder `typedef` hat einen Kommentar `/** ... */` mit
+`@brief`, bei Bedarf `@param` und `@return`. Felder von Structs werden
+mit `/**< ... */` beschrieben. Oeffentliche Funktionen werden am
+Prototyp im Header dokumentiert, `static`-Funktionen an ihrer
+Definition. Laengere Begruendungen ("warum so und nicht anders")
+gehoeren weiterhin in normale Kommentare an die Stelle im Code, um die
+es geht.
+
+```c
+/**
+ * @brief Hat ein Link Platz fuer ein Paket?
+ *
+ * @param dim Dimension des Links = SM-Nummer.
+ * @return true, wenn hoechstens zwei der vier Plaetze belegt sind.
+ */
+static inline bool quelle_link_frei(uint dim);
+```
+
+**Pruefen:** `python3 tools/doku_pruefen.py` meldet jede Stelle, an der
+etwas fehlt, und endet dann mit Rueckgabewert 1. Vor jedem Commit
+ausfuehren.
+
 ---
 
 ## 2. Hardware-Aufbau
@@ -827,6 +879,7 @@ Board-Zuordnung, Zerlegen der Protokollzeilen) liegen in
 | `bench_auswertung.py`   | Einzelpfad | Raten je Pfad, Verlust, Warnung bei CPU-limitiertem Sender, `benchmark.csv` |
 | `last_auswertung.py`    | Lastbetrieb | Modell aus den Tabellen, Lastkurven, Knotentabelle, Fehlerereignisse, `lastbetrieb.csv` |
 | `knoten_auswertung.py`  | Knotentest | Durchsatz je Konfiguration, Zufluss je Eingang, gestoerte Slots |
+| `doku_pruefen.py`      | Code | prueft Docstrings und Doxygen-Kommentare (Abschnitt 1, Konventionen) |
 
 Jede Protokollzeile ist fuer sich lesbar (`schluessel=wert`), die
 Auswertung braucht keinen Zustand aus anderen Zeilen.

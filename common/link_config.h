@@ -1,7 +1,10 @@
 #ifndef LINK_CONFIG_H
 #define LINK_CONFIG_H
 
-/*
+/**
+ * @file link_config.h
+ * @brief Gemeinsamer PIO-Taktteiler aller Firmwares.
+ *
  * Gemeinsame Taktkonfiguration fuer alle Firmwares.
  *
  * Alle Boards MUESSEN denselben Wert verwenden. Der Handshake ist

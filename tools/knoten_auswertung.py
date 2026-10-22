@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Auswertung des Knotentests.
+"""Auswertung des Knotentests.
 
 Je Slot werden drei Sichten abgeglichen: was die Quelle je Strom
 geschickt hat (NTTX), was der Pruefling lokal bekam und selbst
@@ -19,6 +18,14 @@ ART = {0: "lokal", 1: "weiter", 2: "eingespeist"}
 
 
 def stromname(i):
+    """Lesbarer Name eines Knotentest-Stroms.
+
+    Args:
+        i: Strom-Nummer (nt_stream()).
+
+    Returns:
+        z.B. 'weiter D0->D2'.
+    """
     k, e, a = i >> 4, (i >> 2) & 3, i & 3
     if k == 0:
         return f"lokal  von D{e}"
@@ -28,6 +35,15 @@ def stromname(i):
 
 
 def lies(verz):
+    """NTTX-, NTDUT-, NTRX- und NTSTRAY-Zeilen nach Slot sortiert lesen.
+
+    Args:
+        verz: Messverzeichnis.
+
+    Returns:
+        Tupel (tx, dut, rx, stray), je Dict (epoche, durchlauf, slot) ->
+        Felder; stray enthaelt Listen.
+    """
     tx, dut, rx, stray = {}, {}, {}, {}
     for _, epoche, z in protokoll(verz, ("NTTX ", "NTDUT ", "NTRX ", "NTSTRAY ")):
         r = felder(z)
@@ -55,6 +71,11 @@ def lies(verz):
 
 
 def main():
+    """Auswertung des Knotentests ausgeben.
+
+    Returns:
+        0 bei Erfolg, 1 ohne vollstaendige Slots.
+    """
     if len(sys.argv) < 2:
         print("Aufruf: knoten_auswertung.py <verzeichnis> [sendefenster_ms]")
         return 1

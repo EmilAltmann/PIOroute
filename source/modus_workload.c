@@ -10,7 +10,10 @@
 #include "bericht.h"
 #include "quelle.h"
 
-/*
+/**
+ * @file source/modus_workload.c
+ * @brief Lastbetrieb, Quellseite: Anfragen mit Poisson-Abstaenden an zufaellige Ziele.
+ *
  * ============================================================
  * Lastbetrieb -- Quelle als Client
  * ============================================================
@@ -25,18 +28,24 @@
  * selbst ein Messwert.
  */
 
+/**
+ * @brief Slotbericht der Quelle, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
     uint32_t sent;
-    uint32_t full;              /* wie oft die Sende-FIFO voll war */
-    uint32_t late_us;           /* groesster Rueckstand hinter dem Plan */
-    uint32_t target[16];        /* Anfragen je Ziel */
+    uint32_t full;              /**< wie oft die Sende-FIFO voll war */
+    uint32_t late_us;           /**< groesster Rueckstand hinter dem Plan */
+    uint32_t target[16];        /**< Anfragen je Ziel */
 } bericht_t;
 
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben, Neustartmarken setzen, Konsole lesen.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;
@@ -74,15 +83,17 @@ static void kern1(void)
     }
 }
 
-/*
- * Exponentialverteilung als Tabelle, Q8 (256 = Mittelwert 1).
- *
- * logf kostet auf dem M0+ ohne FPU einige Mikrosekunden -- bei
- * 250 000 Anfragen je Sekunde bleiben pro Anfrage vier. Einmal
- * beim Start ausgerechnet, ist es ein Tabellenzugriff.
- */
+/** Exponentialverteilung als Tabelle, Q8 (256 = Mittelwert 1). */
 static uint16_t wl_exp_q8[256];
 
+/**
+ * @brief Tabelle der Exponentialverteilung fuellen (einmal beim Start).
+ *
+ * Exponentialverteilung als Tabelle, Q8 (256 = Mittelwert 1). logf
+ * kostet auf dem M0+ ohne FPU einige Mikrosekunden -- bei 250 000
+ * Anfragen je Sekunde bleiben pro Anfrage vier. Einmal beim Start
+ * ausgerechnet, ist es ein Tabellenzugriff.
+ */
 static void wl_init_exp(void)
 {
     for (uint i = 0; i < 256u; ++i) {

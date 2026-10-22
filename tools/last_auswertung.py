@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Auswertung des Lastbetriebs (Anfrage -> Antwort).
+"""Auswertung des Lastbetriebs (Anfrage -> Antwort).
 
 Fuehrt drei Sichten je Slot zusammen -- Quelle (WLTX), jeden
 Transitknoten (WLNODE) und die Senke (WLRX) -- und stellt die
@@ -35,6 +34,14 @@ CAP_ROUTER = 145000   # interner Link eines Knotens
 # ------------------------------------------------------------
 
 def lies_tabelle(name):
+    """Eine Routentabelle aus common/workload.h lesen.
+
+    Args:
+        name: Markierung im Kommentar, z.B. 'WL_TABELLE_ANFRAGE'.
+
+    Returns:
+        Dict Knoten -> Liste von vier Dimensionen.
+    """
     text = (ROOT / "common" / "workload.h").read_text()
     block = text.split(name, 1)[1].split("};", 1)[0]
     tab = {}
@@ -45,6 +52,14 @@ def lies_tabelle(name):
 
 
 def routen(strategie):
+    """Routen aller Anfragen und Antworten einer Strategie.
+
+    Args:
+        strategie: 'e-cube' oder 'ausgeglichen'.
+
+    Returns:
+        Tupel (anfragen, antworten), je Dict Knoten -> Dimensionsfolge.
+    """
     if strategie == "e-cube":
         rq = {x: [d for d in range(4) if x >> d & 1] for x in T}
         rs = {x: [d for d in range(4) if not x >> d & 1] for x in T}
@@ -56,6 +71,15 @@ def routen(strategie):
 
 
 def pfad(a, dims):
+    """Knotenfolge eines Wegs.
+
+    Args:
+        a: Startknoten.
+        dims: Dimensionsfolge.
+
+    Returns:
+        Liste der Knoten vom Start bis zum Ziel.
+    """
     p = [a]
     for d in dims:
         a |= 1 << d
@@ -64,7 +88,18 @@ def pfad(a, dims):
 
 
 def modell(strategie):
-    """Hoechste tragbare Transaktionsrate und das begrenzende Glied."""
+    """Hoechste tragbare Transaktionsrate und das begrenzende Glied.
+
+    Rechnet mit den Kapazitaeten aus dem Einzelpfad-Benchmark
+    (CAP_*) und gleichverteilten Zielen.
+
+    Args:
+        strategie: 'e-cube' oder 'ausgeglichen'.
+
+    Returns:
+        Tupel (rate, glied): Transaktionen/s und die Kante bzw. der Router,
+        der zuerst voll ist.
+    """
     rq, rs = routen(strategie)
     kante, router = {}, {}
     for x in T:
@@ -90,9 +125,17 @@ def modell(strategie):
 
 
 def lies(verzeichnis):
-    """
-    Slotberichte nach Slot sortiert. Schluessel (epoche, durchlauf,
-    slot); epoche ist 0, ausser bei Rohprotokollen von langzeit.py.
+    """Slotberichte nach Slot sortiert lesen.
+
+    Schluessel (epoche, durchlauf, slot); epoche ist 0, ausser bei
+    Rohprotokollen von langzeit.py.
+
+    Args:
+        verzeichnis: Messverzeichnis.
+
+    Returns:
+        Tupel (quelle, knoten, senke): WLTX je Slot, WLNODE je Slot und
+        Knoten, WLRX je Slot.
     """
     quelle, knoten, senke = {}, {}, {}
     for _, epoche, z in protokoll(verzeichnis, ("WLTX ", "WLNODE ", "WLRX ")):
@@ -114,6 +157,11 @@ def lies(verzeichnis):
 
 
 def main():
+    """Auswertung ausgeben und lastbetrieb.csv schreiben.
+
+    Returns:
+        0 bei Erfolg, 1 ohne verwertbare Slots.
+    """
     if len(sys.argv) < 2:
         print("Aufruf: last_auswertung.py <verzeichnis> [sendefenster_ms]")
         return 1
@@ -240,6 +288,14 @@ def main():
     # alle spaeteren sind Folgeschaeden derselben Stoerung.
 
     def ziele(maske):
+        """Bitmaske von Zielen als Text.
+
+        Args:
+            maske: Bitmaske ueber die Adressen.
+
+        Returns:
+            Adressen, kommagetrennt.
+        """
         return ",".join(adr(x) for x in range(16) if maske >> x & 1)
 
     ereignisse = []

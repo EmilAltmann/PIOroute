@@ -1,5 +1,6 @@
-"""
-Gemeinsame Bausteine der Werkzeuge in tools/.
+"""Gemeinsame Bausteine der Werkzeuge in tools/.
+
+Verwendung::
 
     from cubelog import ROOT, konst, adr, liste, felder, protokoll
 
@@ -26,12 +27,30 @@ ALLE = [QUELLE] + TRANSIT + [SENKE]
 
 
 def adr(x):
-    """Adresse als vier Ziffern: 6 -> '0110'."""
+    """Adresse als vier Ziffern.
+
+    Args:
+        x: Adresse 0..15.
+
+    Returns:
+        Text wie '0110' fuer 6.
+    """
     return format(x, "04b")
 
 
 def konst(datei, name):
-    """Ganzzahlige Konstante aus einem Header in common/ lesen."""
+    """Ganzzahlige Konstante aus einem Header in common/ lesen.
+
+    Args:
+        datei: Dateiname in common/, z.B. 'slot.h'.
+        name: Name des #define.
+
+    Returns:
+        Wert als int.
+
+    Raises:
+        KeyError: Die Konstante steht nicht in der Datei.
+    """
     text = (COMMON / datei).read_text()
     m = re.search(rf"^#define {name}\s+(\d+)u?\b", text, re.M)
     if not m:
@@ -55,7 +74,16 @@ SLOT_SEND_MS = SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS
 # ------------------------------------------------------------
 
 def _map(name):
-    """tools/<name>: je Zeile 'Adresse Wert'; fehlt die Datei, leer."""
+    """Zuordnungsdatei in tools/ lesen.
+
+    Je Zeile 'Adresse Wert'; Zeilen mit '#' am Anfang werden uebergangen.
+
+    Args:
+        name: Dateiname in tools/, z.B. 'boards.map'.
+
+    Returns:
+        Dict Adresse -> Wert; leer, wenn die Datei fehlt.
+    """
     pfad = TOOLS / name
     if not pfad.exists():
         return {}
@@ -68,12 +96,20 @@ def _map(name):
 
 
 def seriennummern():
-    """Adresse -> Flash-Seriennummer (tools/boards.map)."""
+    """Zuordnung Adresse -> Flash-Seriennummer (tools/boards.map).
+
+    Returns:
+        Dict, z.B. {'0000': 'E66368...', ...}; leer ohne boards.map.
+    """
     return _map("boards.map")
 
 
 def ports():
-    """Adresse -> USB-Port als sysfs-Pfad (tools/ports.map)."""
+    """Zuordnung Adresse -> USB-Port als sysfs-Pfad (tools/ports.map).
+
+    Returns:
+        Dict, z.B. {'0000': '1-2.3', ...}; leer ohne ports.map.
+    """
     return _map("ports.map")
 
 
@@ -90,19 +126,41 @@ _LZ_PREFIX = re.compile(r"^E(\d+) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
 
 
 def felder(zeile):
-    """'WLTX slot=3 route=e-cube ...' -> {'slot': '3', 'route': 'e-cube', ...}"""
+    """Eine Protokollzeile in ihre schluessel=wert-Felder zerlegen.
+
+    Args:
+        zeile: z.B. 'WLTX slot=3 route=e-cube ...'.
+
+    Returns:
+        Dict mit Textwerten, z.B. {'slot': '3', 'route': 'e-cube', ...}.
+    """
     return dict(FELD.findall(zeile))
 
 
 def liste(wert):
-    """'1,2,3' -> [1, 2, 3]"""
+    """Kommagetrennte Zahlen in eine Liste wandeln.
+
+    Args:
+        wert: z.B. '1,2,3'.
+
+    Returns:
+        Liste von int, z.B. [1, 2, 3].
+    """
     return [int(v) for v in wert.split(",") if v]
 
 
 def zeilen(datei):
-    """
-    Zeilen eines Protokolls als (epoche, zeile). epoche ist bei
-    Rohprotokollen von langzeit.py die Epochennummer, sonst None.
+    """Zeilen eines Protokolls lesen.
+
+    Rohprotokolle von langzeit.py tragen vorn 'E<epoche> <datum> <zeit> ';
+    dieser Vorspann wird abgetrennt.
+
+    Args:
+        datei: Pfad der Protokolldatei.
+
+    Yields:
+        Paare (epoche, zeile); epoche ist None, wenn die Zeile keinen
+        Vorspann von langzeit.py hat.
     """
     for roh in Path(datei).read_text(errors="replace").splitlines():
         m = _LZ_PREFIX.match(roh)
@@ -113,11 +171,19 @@ def zeilen(datei):
 
 
 def protokoll(verz, praefixe=None):
-    """
-    Alle Protokollzeilen eines Messverzeichnisses als
-    (board, epoche, zeile). Gesucht wird in <verz>/*.log und, fuer
-    Laeufe von langzeit.py, in <verz>/roh/*.log. Mit praefixe werden
-    nur Zeilen geliefert, die mit einem davon beginnen.
+    """Alle Protokollzeilen eines Messverzeichnisses lesen.
+
+    Gesucht wird in <verz>/*.log und, fuer Laeufe von langzeit.py, in
+    <verz>/roh/*.log.
+
+    Args:
+        verz: Messverzeichnis.
+        praefixe: Tupel von Zeilenanfaengen; nur passende Zeilen werden
+            geliefert. None liefert alle.
+
+    Yields:
+        Tripel (board, epoche, zeile); board ist der Dateiname ohne
+        Endung (Adresse), epoche wie bei zeilen().
     """
     verz = Path(verz)
     dateien = sorted(verz.glob("*.log")) + sorted((verz / "roh").glob("*.log"))

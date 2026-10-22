@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Fehlerrate je Ziel und Weg aus einem oder mehreren Langzeitlaeufen.
+"""Fehlerrate je Ziel und Weg aus einem oder mehreren Langzeitlaeufen.
 
     python3 tools/kante_auswertung.py <verzeichnis> [<verzeichnis> ...]
 
@@ -32,11 +31,32 @@ spec.loader.exec_module(last)
 
 
 def weg(route, x):
+    """Weg einer Anfrage 0000 -> x als Text.
+
+    Args:
+        route: 'e-cube' oder 'ausgeglichen'.
+        x: Zielknoten.
+
+    Returns:
+        z.B. '0000>0100>1100'.
+    """
     rq, _ = last.routen(route)
     return ">".join(adr(n) for n in last.pfad(0, rq[x]))
 
 
 def lies(verz):
+    """Ausgewertete Slots, Quellberichte und Knotenberichte der Fehlerslots.
+
+    Gezaehlt werden nur Slots, die langzeit.py vollstaendig ausgewertet hat
+    (slots.csv).
+
+    Args:
+        verz: Messverzeichnis eines Langzeitlaufs.
+
+    Returns:
+        Tupel (slots, tx, kn): Status je Slot, WLTX je Slot und WLNODE je
+        Fehlerslot und Knoten.
+    """
     verz = Path(verz)
     slots = {}
     for r in csv.DictReader(open(verz / "slots.csv")):
@@ -60,6 +80,11 @@ def lies(verz):
 
 
 def main():
+    """Fehlerrate je Ziel und Weg fuer alle genannten Verzeichnisse ausgeben.
+
+    Returns:
+        0, oder 1 ohne Verzeichnis.
+    """
     if len(sys.argv) < 2:
         print(__doc__)
         return 1

@@ -10,7 +10,10 @@
 #include "bericht.h"
 #include "senke.h"
 
-/*
+/**
+ * @file sink/modus_nodetest.c
+ * @brief Knotentest, Senke: Buchfuehrung je Strom und Ankunftseingang.
+ *
  * ============================================================
  * Knotentest -- Senke
  * ============================================================
@@ -21,13 +24,16 @@
  * andere ist Fehlleitung und wird als fremd gezaehlt.
  */
 
+/**
+ * @brief Slotbericht der Senke, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
     uint32_t count[NT_STREAMS];
     uint32_t gaps[NT_STREAMS];
     int32_t  first[NT_STREAMS];
-    uint64_t expect;                /* Bitmaske der erwarteten Stroeme */
+    uint64_t expect;                /**< Bitmaske der erwarteten Stroeme */
     uint32_t stray;
     int32_t  first_err;
 } bericht_t;
@@ -35,6 +41,9 @@ typedef struct {
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

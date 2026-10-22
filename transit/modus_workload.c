@@ -9,7 +9,10 @@
 #include "bericht.h"
 #include "knoten.h"
 
-/*
+/**
+ * @file transit/modus_workload.c
+ * @brief Lastbetrieb, Transitknoten: Anfragen annehmen, nach zufaelliger Zeit antworten.
+ *
  * ============================================================
  * Lastbetrieb -- Transitknoten als Server
  * ============================================================
@@ -33,6 +36,9 @@
  * Knoten.
  */
 
+/**
+ * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
@@ -46,9 +52,9 @@ typedef struct {
     uint32_t wait_max;
     uint32_t queue_max;
     uint32_t stray;
-    uint32_t stray_req;     /* Bitmaske: fremde Ziele */
-    int32_t  first_err;     /* us ab Slotbeginn, -1 = keiner */
-    /*
+    uint32_t stray_req;     /**< Bitmaske: fremde Ziele */
+    int32_t  first_err;     /**< us ab Slotbeginn, -1 = keiner */
+    /**
      * Momentaufnahmen fuer die Fehlersuche: das rohe Wort des ersten
      * fremden Pakets, die Programmzaehler aller State-Machines in dem
      * Augenblick -- und noch einmal am Slotende, wenn das Netz
@@ -64,6 +70,9 @@ typedef struct {
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

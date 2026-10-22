@@ -7,7 +7,10 @@
 #include "packet.h"
 #include "slot.h"
 
-/*
+/**
+ * @file bench.h
+ * @brief Einzelpfad-Benchmark: Aufzaehlung der 152 Pfade und Paketbau.
+ *
  * ============================================================
  * Einzelpfad-Benchmark des gerichteten 4D-Hypercubes
  * ============================================================
@@ -61,22 +64,30 @@
 /* Anzahl Pfade; bench_count() prueft das beim Start nach. */
 #define BENCH_PATHS 152u
 
-
 /* ------------------------------------------------------------ */
 /* Ein Pfad                                                      */
 /* ------------------------------------------------------------ */
 
+/**
+ * @brief Ein gerichteter Pfad: Startknoten plus Dimensionsfolge.
+ */
 typedef struct {
-    uint8_t start;          /* Startknoten */
-    uint8_t target;         /* Zielknoten */
-    uint8_t hops;           /* Anzahl Kanten, 1..4 */
-    uint8_t dim[4];         /* Dimensionsfolge */
-    uint8_t node[5];        /* node[0]=start ... node[hops]=target */
-    uint8_t token[4];       /* Routing-Token, Slot 0..3 */
-    uint8_t tokens_used;    /* wie viele Slots belegt sind */
+    uint8_t start;          /**< Startknoten */
+    uint8_t target;         /**< Zielknoten */
+    uint8_t hops;           /**< Anzahl Kanten, 1..4 */
+    uint8_t dim[4];         /**< Dimensionsfolge */
+    uint8_t node[5];        /**< node[0]=start ... node[hops]=target */
+    uint8_t token[4];       /**< Routing-Token, Slot 0..3 */
+    uint8_t tokens_used;    /**< wie viele Slots belegt sind */
 } bench_path_t;
 
-/* Freie Dimensionen einer Adresse, aufsteigend. */
+/**
+ * @brief Freie Dimensionen einer Adresse, aufsteigend.
+ *
+ * @param addr Adresse.
+ * @param pool Ziel, Platz fuer ::CUBE_DIMENSIONS Eintraege.
+ * @return Anzahl der freien Dimensionen (Bits, die 0 sind).
+ */
 static inline uint bench_free_dims(uint addr, uint8_t *pool)
 {
     uint m = 0;
@@ -90,7 +101,13 @@ static inline uint bench_free_dims(uint addr, uint8_t *pool)
     return m;
 }
 
-/* Anzahl geordneter k-Tupel aus m Elementen. */
+/**
+ * @brief Anzahl geordneter k-Tupel aus m Elementen.
+ *
+ * @param m Groesse der Auswahl.
+ * @param k Laenge der Tupel.
+ * @return m * (m-1) * ... * (m-k+1).
+ */
 static inline uint bench_perm_count(uint m, uint k)
 {
     uint n = 1;
@@ -102,13 +119,19 @@ static inline uint bench_perm_count(uint m, uint k)
     return n;
 }
 
-/*
- * Das rang-te geordnete k-Tupel aus pool[0..m-1].
+/**
+ * @brief Das rang-te geordnete k-Tupel aus pool[0..m-1].
  *
  * Gemischtes Stellenwertsystem: die erste Stelle waehlt aus m
  * Elementen, die zweite aus den verbliebenen m-1 und so fort.
  * Gewaehltes wird aus der Arbeitsliste entfernt, damit keine
  * Dimension zweimal vorkommt.
+ *
+ * @param m    Groesse der Auswahl.
+ * @param k    Laenge des Tupels.
+ * @param rank Rang 0 .. bench_perm_count(m, k) - 1.
+ * @param pool Auswahl.
+ * @param out  Ziel, k Eintraege.
  */
 static inline void bench_tuple(
     uint m, uint k, uint rank, const uint8_t *pool, uint8_t *out
@@ -134,9 +157,16 @@ static inline void bench_tuple(
     }
 }
 
-/*
- * Pfad Nummer index. Reihenfolge: Startknoten aufsteigend, darin
- * Pfadlaenge aufsteigend, darin die Tupel in Rangfolge.
+/**
+ * @brief Pfad Nummer index.
+ *
+ * Reihenfolge: Startknoten aufsteigend, darin Pfadlaenge aufsteigend,
+ * darin die Tupel in Rangfolge. Die Auswertung (tools/bench_auswertung.py)
+ * bildet dieselbe Aufzaehlung unabhaengig nach.
+ *
+ * @param index Slot im Durchlauf, 0 .. ::BENCH_PATHS - 1.
+ * @param p     Ziel.
+ * @return false, wenn index ausserhalb liegt.
  */
 static inline bool bench_path_at(uint index, bench_path_t *p)
 {
@@ -195,7 +225,11 @@ static inline bool bench_path_at(uint index, bench_path_t *p)
     return false;
 }
 
-/* Nur zur Selbstpruefung beim Start. */
+/**
+ * @brief Zaehlt alle Pfade; nur zur Selbstpruefung beim Start.
+ *
+ * @return Anzahl der Pfade, muss ::BENCH_PATHS ergeben.
+ */
 static inline uint bench_count(void)
 {
     uint total = 0;
@@ -212,33 +246,45 @@ static inline uint bench_count(void)
     return total;
 }
 
-/*
- * Wie viele UNVERBRAUCHTE Tokenslots stehen der Nutzlast beim
- * Empfaenger noch voran?
+/**
+ * @brief Wie viele UNVERBRAUCHTE Tokenslots stehen der Nutzlast beim
+ *        Empfaenger noch voran?
  *
  * Jeder Knoten verbraucht zwei Bit und haengt hinten zwei Nullen
  * an; die Nutzlast rueckt also je Hop um einen Slot nach vorn.
  * Gebaut wird immer mit vier Slots.
+ *
+ * @param p Pfad.
+ * @return Anzahl der Tokenslots vor der Nutzlast.
  */
 static inline uint bench_lead_slots(const bench_path_t *p)
 {
     return CUBE_DIMENSIONS - p->tokens_used;
 }
 
-/* Bitposition der Nutzlast beim Empfaenger. */
+/**
+ * @brief Bitposition der Nutzlast beim Empfaenger.
+ *
+ * @param p Pfad.
+ * @return Verschiebung in Bit.
+ */
 static inline uint bench_payload_shift(const bench_path_t *p)
 {
     return TOKEN_BITS * bench_lead_slots(p);
 }
 
-/*
- * Paket bauen: vier Tokenslots, dann die Nutzlast.
+/**
+ * @brief Paket bauen: vier Tokenslots, dann die Nutzlast.
  *
  * Gilt fuer Quelle wie Einspeiser. Die Quelle verbraucht Token 0
  * in Software und schiebt das Wort um TOKEN_BITS nach rechts; der
  * Einspeiser legt das Wort unveraendert auf den internen Link, wo
  * sein eigener Router Token 0 verbraucht. Beides fuehrt auf
  * dasselbe Bitmuster hinter dem ersten Knoten.
+ *
+ * @param p       Pfad.
+ * @param payload Nutzlast, ::PAYLOAD_BITS Bit (bench_payload()).
+ * @return Paketwort, LSB zuerst zu senden.
  */
 static inline uint32_t bench_build(
     const bench_path_t *p, uint32_t payload
@@ -253,7 +299,13 @@ static inline uint32_t bench_build(
                    << (TOKEN_BITS * CUBE_DIMENSIONS));
 }
 
-/* Nutzlast: Kennung = Senderadresse, dann der Slotzaehler. */
+/**
+ * @brief Nutzlast: Kennung = Senderadresse, dann der Slotzaehler.
+ *
+ * @param sender Adresse des Senders.
+ * @param seq    Laufende Nummer im Slot, 20 Bit.
+ * @return Nutzlast mit [KENNUNG:4][ZAEHLER:20].
+ */
 static inline uint32_t bench_payload(uint sender, uint32_t seq)
 {
     return ((sender & 0xfu) << 20) | (seq & 0x0fffffu);
@@ -263,7 +315,12 @@ static inline uint32_t bench_payload(uint sender, uint32_t seq)
 /* Ausgabe                                                       */
 /* ------------------------------------------------------------ */
 
-/* Braucht mindestens 5*(4+1) Zeichen. */
+/**
+ * @brief Pfad als Text, z.B. "0000>0010>0011".
+ *
+ * @param p   Pfad.
+ * @param buf Ziel, mindestens 5*(4+1) Zeichen.
+ */
 static inline void bench_path_str(const bench_path_t *p, char *buf)
 {
     for (uint h = 0; h <= p->hops; ++h) {

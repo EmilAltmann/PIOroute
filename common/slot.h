@@ -4,7 +4,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/*
+/**
+ * @file slot.h
+ * @brief Gemeinsamer Zeitplan aller Testmodi: Uhr, Slots, Sendefenster.
+ *
  * ============================================================
  * Gemeinsamer Zeitplan aller Testmodi
  * ============================================================
@@ -88,16 +91,24 @@
 /* Wo stehen wir?                                                */
 /* ------------------------------------------------------------ */
 
+/**
+ * @brief Position in der Slotfolge.
+ */
 typedef struct {
-    int32_t  global;        /* fortlaufende Slotnummer, -1 = Vorlauf */
-    uint16_t slot;          /* global % Slots je Durchlauf */
-    uint16_t pass;          /* global / Slots je Durchlauf */
+    int32_t  global;        /**< fortlaufende Slotnummer, -1 = Vorlauf */
+    uint16_t slot;          /**< global % Slots je Durchlauf */
+    uint16_t pass;          /**< global / Slots je Durchlauf */
 } slot_pos_t;
 
-/*
- * Position zur Zeit t_us, gemessen ab dem Nullpunkt der Uhr (bei den
- * Knoten ist das der Reset, bei der Quelle das Loslassen der
- * RUN-Leitung). nslots ist die Zahl der Slots je Durchlauf.
+/**
+ * @brief Slotposition zu einem Zeitpunkt.
+ *
+ * Gemessen ab dem Nullpunkt der Uhr: bei den Knoten ist das der Reset,
+ * bei der Quelle das Loslassen der RUN-Leitung.
+ *
+ * @param t_us   Zeit in us seit dem Nullpunkt.
+ * @param nslots Zahl der Slots je Durchlauf (haengt am Testmodus).
+ * @param p      Ziel; im Vorlauf vor Slot 0 ist p->global = -1.
  */
 static inline void slot_pos(uint64_t t_us, uint nslots, slot_pos_t *p)
 {
@@ -121,7 +132,6 @@ static inline void slot_pos(uint64_t t_us, uint nslots, slot_pos_t *p)
 /* Slotgrenzen als absolute Zeitpunkte                           */
 /* ------------------------------------------------------------ */
 
-
 /*
  * slot_pos() teilt durch 64 Bit, und der Cortex-M0+ hat keinen
  * Dividierer -- in der Sendeschleife waeren das mehrere hundert
@@ -132,13 +142,25 @@ static inline void slot_pos(uint64_t t_us, uint nslots, slot_pos_t *p)
  * (time_us_64() zaehlt ab dem Reset); die Quelle setzt ihn auf den
  * Augenblick, in dem sie die RUN-Leitung losliess.
  */
+
+/**
+ * @brief Grenzen eines Slots als absolute Zeitpunkte in us.
+ */
 typedef struct {
-    uint64_t end;           /* Ende des Slots = Neuaufsetzen */
-    uint64_t send_a;        /* Beginn des Sendefensters */
-    uint64_t send_b;        /* Ende des Sendefensters */
-    uint32_t begin32;       /* Slotbeginn, untere 32 Bit (Diagnosezeiten) */
+    uint64_t end;           /**< Ende des Slots = Neuaufsetzen */
+    uint64_t send_a;        /**< Beginn des Sendefensters */
+    uint64_t send_b;        /**< Ende des Sendefensters */
+    uint32_t begin32;       /**< Slotbeginn, untere 32 Bit (Diagnosezeiten) */
 } slot_win_t;
 
+/**
+ * @brief Grenzen eines Slots als absolute Zeitpunkte.
+ *
+ * @param t0     Nullpunkt der Knotenuhr in der Zeitrechnung des Aufrufers
+ *               (Knoten: 0, Quelle: Zeitpunkt des Loslassens von RUN).
+ * @param global Slotnummer; -1 liefert das Ende des Vorlaufs.
+ * @param w      Ziel.
+ */
 static inline void slot_window(uint64_t t0, int32_t global, slot_win_t *w)
 {
     const uint64_t epoch = t0 + (uint64_t) SLOT_EPOCH_MS * 1000u;
@@ -151,6 +173,13 @@ static inline void slot_window(uint64_t t0, int32_t global, slot_win_t *w)
     w->begin32 = (uint32_t) (w->end - (uint64_t) SLOT_MS * 1000u);
 }
 
+/**
+ * @brief Liegt ein Zeitpunkt im Sendefenster des Slots?
+ *
+ * @param w Grenzen des Slots (slot_window()).
+ * @param t Zeitpunkt, gleiche Zeitrechnung wie w.
+ * @return true zwischen send_a (einschliesslich) und send_b.
+ */
 static inline bool slot_sending(const slot_win_t *w, uint64_t t)
 {
     return t >= w->send_a && t < w->send_b;

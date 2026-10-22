@@ -9,7 +9,10 @@
 #include "bericht.h"
 #include "senke.h"
 
-/*
+/**
+ * @file sink/modus_workload.c
+ * @brief Lastbetrieb, Senke: sammelt die Antworten aller vierzehn Knoten.
+ *
  * ============================================================
  * Lastbetrieb -- Senke als Sammler
  * ============================================================
@@ -22,13 +25,16 @@
  * beantwortet worden.
  */
 
+/**
+ * @brief Slotbericht der Senke, von Kern 0 an Kern 1.
+ */
 typedef struct {
     uint16_t slot;
     uint16_t pass;
-    uint32_t count[16];                 /* Antworten je Knoten */
+    uint32_t count[16];                 /**< Antworten je Knoten */
     uint32_t gaps[16];
     int32_t  first[16];
-    uint32_t input[CUBE_DIMENSIONS];    /* Ankuenfte je Eingang */
+    uint32_t input[CUBE_DIMENSIONS];    /**< Ankuenfte je Eingang */
     uint32_t stray;
     uint32_t stray_req;
     int32_t  first_err;
@@ -37,6 +43,9 @@ typedef struct {
 static bericht_t         bericht;
 static volatile uint32_t bericht_nr;
 
+/**
+ * @brief Kern 1: Slotberichte ausgeben.
+ */
 static void kern1(void)
 {
     uint32_t gesehen = 0;

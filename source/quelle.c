@@ -9,7 +9,10 @@
 #include "packet.h"
 #include "quelle.h"
 
-/*
+/**
+ * @file quelle.c
+ * @brief Hardware-Schicht der Quelle: Sende-SMs und RUN-Leitung.
+ *
  * Quellknoten, Adresse 0000.
  *
  * Kein Eingang, vier Ausgaenge. Damit gibt es keine geteilte
@@ -66,9 +69,16 @@ volatile bool quelle_reset_angefordert;
  */
 static volatile uint32_t reset_zaehler;
 
-/*
- * Eine Sende-SM fuer Dimension d. Alle Aufrufe laden dasselbe
- * Programm.
+/**
+ * @brief Eine Sende-SM fuer Dimension d einrichten und starten.
+ *
+ * Alle Aufrufe benutzen dasselbe Programm link_tx; alles
+ * Linkspezifische steckt in den Pin-Basen.
+ *
+ * @param pio    PIO-Block.
+ * @param sm     State-Machine.
+ * @param offset Ladeadresse des Programms link_tx.
+ * @param dim    Dimension des Links (kanonischer Pinblock).
  */
 static void init_tx(PIO pio, uint sm, uint offset, uint dim)
 {

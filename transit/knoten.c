@@ -11,7 +11,11 @@
 #include "packet.h"
 #include "knoten.h"
 
-/*
+/**
+ * @file knoten.c
+ * @brief Hardware-Schicht eines Transitknotens: Router, Eingangsstufen,
+ *        Einspeiser.
+ *
  * Transitknoten des gerichteten 4D-Hypercubes.
  *
  * EIN Firmware-Image fuer alle Transitknoten. Die Knotenadresse
@@ -74,14 +78,17 @@ void knoten_topologie(void)
     }
 }
 
-/*
- * Router laden -- mit gepatchter Sprungtabelle und gepatchten
- * READY-Leitungen.
+/**
+ * @brief Router laden -- mit gepatchter Sprungtabelle und gepatchten
+ *        READY-Leitungen.
  *
  * Die vier Tabelleneintraege und die drei WAIT-Instruktionen sind
  * das Einzige, was sich zwischen Transitknoten unterscheidet.
  * Deshalb wird das Programm hier kopiert und angepasst, statt fuer
  * jede Adresse eine eigene Variante zu uebersetzen.
+ *
+ * @param pio PIO-Block des Routers.
+ * @return Ladeadresse des Programms.
  */
 static uint load_router(PIO pio)
 {
@@ -183,6 +190,13 @@ static uint load_router(PIO pio)
     return pio_add_program(pio, &prog);
 }
 
+/**
+ * @brief Router-SM einrichten und starten.
+ *
+ * @param pio    PIO-Block.
+ * @param sm     State-Machine.
+ * @param offset Ladeadresse aus load_router().
+ */
 static void init_router(PIO pio, uint sm, uint offset)
 {
     pio_sm_config config =
@@ -230,6 +244,16 @@ static void init_router(PIO pio, uint sm, uint offset)
     pio_sm_set_enabled(pio, sm, true);
 }
 
+/**
+ * @brief Eine Eingangsstufe fuer Dimension dim einrichten.
+ *
+ * Gestartet wird sie erst, wenn der Token im Ring liegt (knoten_init()).
+ *
+ * @param pio    PIO-Block der Eingangsstufen.
+ * @param sm     State-Machine = Platz im Token-Ring.
+ * @param offset Ladeadresse von input_stage.
+ * @param dim    Eingangsdimension (kanonischer Pinblock).
+ */
 static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
 {
     const uint pin_data  = LINK_DATA(dim);
@@ -288,8 +312,8 @@ static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
     pio_sm_init(pio, sm, offset, &config);
 }
 
-/*
- * Einspeiser laden.
+/**
+ * @brief Einspeiser laden.
  *
  * Sein letzter Sprung zeigt in den gemeinsamen Relay-Teil der
  * Eingangsstufe. Dessen Adresse steht erst nach dem Laden fest,
@@ -297,6 +321,10 @@ static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
  * ueberschrieben -- nicht im Quellarray. Grund: pio_add_program
  * relociert JMP-Ziele automatisch um den Ladeoffset, was ein
  * vorab gepatchtes absolutes Ziel wieder verschieben wuerde.
+ *
+ * @param pio          PIO-Block der Eingangsstufen.
+ * @param input_offset Ladeadresse von input_stage.
+ * @return Ladeadresse des Einspeisers.
  */
 static uint load_injector(PIO pio, uint input_offset)
 {
@@ -309,6 +337,17 @@ static uint load_injector(PIO pio, uint input_offset)
     return offset;
 }
 
+/**
+ * @brief Einen Einspeiser (bzw. Token-Weiterreicher) einrichten.
+ *
+ * Ungefuettert reicht er nur den Token weiter; deshalb bekommen alle
+ * freien Ring-Plaetze dieses Programm.
+ *
+ * @param pio          PIO-Block der Eingangsstufen.
+ * @param sm           State-Machine = Platz im Token-Ring.
+ * @param offset       Ladeadresse des Einspeisers.
+ * @param input_offset Ladeadresse von input_stage (gemeinsamer Relay-Teil).
+ */
 static void init_injector(
     PIO pio,
     uint sm,

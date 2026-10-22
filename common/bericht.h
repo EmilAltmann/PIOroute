@@ -7,7 +7,10 @@
 #include "pico/stdio_usb.h"
 #include "hardware/sync.h"
 
-/*
+/**
+ * @file bericht.h
+ * @brief Uebergabe der Slotberichte an Kern 1 und Warten auf die Konsole.
+ *
  * ============================================================
  * Kern 0 misst, Kern 1 schreibt
  * ============================================================
@@ -28,7 +31,13 @@
  * ihn erst danach liest.
  */
 
-/* Kern 0: Bericht ablegen und freigeben. */
+/**
+ * @brief Kern 0: Bericht ablegen und fuer Kern 1 freigeben.
+ *
+ * @param ablage Gemeinsames Bericht-Struct (nicht volatile).
+ * @param nummer Zaehler (volatile uint32_t), wird erhoeht.
+ * @param wert   Der fertige Bericht dieses Slots.
+ */
 #define BERICHT_ABLEGEN(ablage, nummer, wert) \
     do {                                      \
         (ablage) = (wert);                    \
@@ -36,15 +45,28 @@
         (nummer)++;                           \
     } while (0)
 
-/* Kern 1: liegt ein neuer Bericht vor? Merkt sich die Nummer. */
+/**
+ * @brief Kern 1: Liegt ein neuer Bericht vor?
+ *
+ * Merkt sich die Nummer, damit jeder Bericht genau einmal ausgegeben
+ * wird. Danach darf die Ablage gelesen werden.
+ *
+ * @param nummer  Zaehler aus BERICHT_ABLEGEN().
+ * @param gesehen Zuletzt gesehene Nummer (lokal auf Kern 1).
+ * @return true, wenn seit dem letzten Aufruf ein Bericht dazukam.
+ */
 #define BERICHT_NEU(nummer, gesehen) \
     ((nummer) != (gesehen) ? (__dmb(), (gesehen) = (nummer), true) : false)
 
-/*
- * Kurz auf eine USB-Konsole warten, damit die Startmeldungen nicht
- * ins Leere gehen -- aber nie lange: Nach einem Wuerfel-Reset muessen
- * die Knoten zuerst bereit sein, und ein Knoten, der Sekunden auf
- * eine Konsole wartet, die nie kommt, verpasst die ersten Slots.
+/**
+ * @brief Kurz auf eine USB-Konsole warten.
+ *
+ * Damit gehen die Startmeldungen nicht ins Leere -- aber nie lange:
+ * Nach einem Wuerfel-Reset muessen die Knoten zuerst bereit sein, und
+ * ein Knoten, der Sekunden auf eine Konsole wartet, die nie kommt,
+ * verpasst die ersten Slots.
+ *
+ * @param max_ms Hoechstens so lange warten; danach noch 600 ms Ruhe.
  */
 static inline void konsole_warten(uint32_t max_ms)
 {

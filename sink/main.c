@@ -6,8 +6,10 @@
 #include "bericht.h"
 #include "senke.h"
 
-/*
- * Senke, Adresse 1111: Start und Auswahl des Testmodus.
+/**
+ * @file sink/main.c
+ * @brief Senke, Adresse 1111: Start und Auswahl des Testmodus.
+ *
  *
  * Welcher Modus laeuft, legt CMake fest, indem es genau eine der
  * Dateien modus_*.c dazubindet (siehe cube_firmware() in

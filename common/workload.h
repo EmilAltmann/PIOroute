@@ -6,7 +6,10 @@
 
 #include "packet.h"
 
-/*
+/**
+ * @file workload.h
+ * @brief Lastbetrieb: Laststufen, Routing-Strategien, kompakte Pakete.
+ *
  * ============================================================
  * Lastbetrieb: Anfrage -> Antwort
  * ============================================================
@@ -111,7 +114,22 @@ static const uint32_t wl_rate[WL_LEVELS] = {
 #define WL_BALANCED_ONLY 0
 #endif
 
+/**
+ * @brief Laststufe eines Slots.
+ *
+ * @param slot Slot im Durchlauf.
+ * @return Index in wl_rate[].
+ */
 static inline uint wl_level(uint slot)    { return slot / WL_STRATEGIES; }
+/**
+ * @brief Routing-Strategie eines Slots.
+ *
+ * Stufen und Strategien wechseln sich ab; WL_ECUBE_ONLY bzw.
+ * WL_BALANCED_ONLY halten sie fest.
+ *
+ * @param slot Slot im Durchlauf.
+ * @return 0 = e-cube, 1 = ausgeglichene Tabelle.
+ */
 static inline uint wl_strategy(uint slot)
 {
     if (WL_ECUBE_ONLY)    return 0u;
@@ -213,12 +231,25 @@ static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABELLE_ANTWORT */
 #define WL_ROT 0u
 #endif
 
+/**
+ * @brief Adresse um r Bit nach links rotieren (4 Bit breit).
+ *
+ * @param x Adresse.
+ * @param r Rotation, 0..3 (wird modulo 4 genommen).
+ * @return Rotierte Adresse.
+ */
 static inline uint wl_rotl(uint x, uint r)
 {
     r &= 3u;
     return r ? (((x << r) | (x >> (4u - r))) & 0xfu) : x;
 }
 
+/**
+ * @brief Anzahl gesetzter Bits einer Adresse.
+ *
+ * @param x Adresse.
+ * @return 0..4.
+ */
 static inline uint wl_popcount(uint x)
 {
     uint n = 0;
@@ -230,7 +261,14 @@ static inline uint wl_popcount(uint x)
     return n;
 }
 
-/* Anfrage 0000 -> x. Liefert die Hop-Zahl, immer popcount(x). */
+/**
+ * @brief Route einer Anfrage 0000 -> x, ohne Rotation.
+ *
+ * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
+ * @param x        Zielknoten.
+ * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
+ * @return Hop-Zahl, immer popcount(x).
+ */
 static inline uint wl_request_dims_base(uint strategy, uint x, uint8_t *dims)
 {
     const uint k = wl_popcount(x);
@@ -251,7 +289,14 @@ static inline uint wl_request_dims_base(uint strategy, uint x, uint8_t *dims)
     return k;
 }
 
-/* Antwort x -> 1111. Liefert die Hop-Zahl, immer 4 - popcount(x). */
+/**
+ * @brief Route einer Antwort x -> 1111, ohne Rotation.
+ *
+ * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
+ * @param x        Antwortender Knoten.
+ * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
+ * @return Hop-Zahl, immer 4 - popcount(x).
+ */
 static inline uint wl_response_dims_base(uint strategy, uint x, uint8_t *dims)
 {
     const uint k = CUBE_DIMENSIONS - wl_popcount(x);
@@ -272,9 +317,16 @@ static inline uint wl_response_dims_base(uint strategy, uint x, uint8_t *dims)
     return k;
 }
 
-/*
+/**
+ * @brief Route einer Anfrage 0000 -> x, mit Rotation WL_ROT.
+ *
  * Rotierte Routen: Urbild von x nehmen, dessen Route bestimmen und
  * jede Dimension mitrotieren.
+ *
+ * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
+ * @param x        Zielknoten.
+ * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
+ * @return Hop-Zahl.
  */
 static inline uint wl_request_dims(uint strategy, uint x, uint8_t *dims)
 {
@@ -286,6 +338,14 @@ static inline uint wl_request_dims(uint strategy, uint x, uint8_t *dims)
     return k;
 }
 
+/**
+ * @brief Route einer Antwort x -> 1111, mit Rotation WL_ROT.
+ *
+ * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
+ * @param x        Antwortender Knoten.
+ * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
+ * @return Hop-Zahl.
+ */
 static inline uint wl_response_dims(uint strategy, uint x, uint8_t *dims)
 {
     const uint k = wl_response_dims_base(strategy,
@@ -300,7 +360,9 @@ static inline uint wl_response_dims(uint strategy, uint x, uint8_t *dims)
 /* Kompakte Pakete                                               */
 /* ------------------------------------------------------------ */
 
-/*
+/**
+ * @brief Vorlage eines kompakten Pakets: nur die Token.
+ *
  * Anders als im Einzelpfad-Benchmark stehen hier GENAU so viele
  * Tokenslots vor der Nutzlast, wie unterwegs verbraucht werden.
  * Am Ziel liegt die Nutzlast damit immer bei Bit 0.
@@ -312,9 +374,13 @@ static inline uint wl_response_dims(uint strategy, uint x, uint8_t *dims)
  * das Paket stammt -- ein Zirkel. Mit fester Lage gibt es ihn
  * nicht.
  *
- * Liefert die Vorlage (nur Token) und die Bitposition der
- * Nutzlast. local = am Ziel lokal zustellen (Anfrage); sonst
- * endet der Weg an der Senke, die kein Token verbraucht.
+ * @param start Startknoten des Pakets.
+ * @param dims  Dimensionsfolge.
+ * @param k     Anzahl Kanten.
+ * @param local true: am Ziel lokal zustellen (Anfrage); false: der Weg
+ *              endet an der Senke, die kein Token verbraucht.
+ * @param shift Ziel: Bitposition, an die die Nutzlast gehoert.
+ * @return Paketwort mit den Token, Nutzlast noch leer.
  */
 static inline uint32_t wl_template(
     uint start, const uint8_t *dims, uint k, bool local, uint *shift
@@ -342,6 +408,12 @@ static inline uint32_t wl_template(
 /* Zufall                                                        */
 /* ------------------------------------------------------------ */
 
+/**
+ * @brief Xorshift-Zufallszahl.
+ *
+ * @param s Zustand, wird fortgeschrieben; darf nicht 0 sein.
+ * @return Naechste Zufallszahl.
+ */
 static inline uint32_t wl_rand(uint32_t *s)
 {
     uint32_t x = *s;
@@ -353,7 +425,13 @@ static inline uint32_t wl_rand(uint32_t *s)
     return *s = x;
 }
 
-/* Gleichverteilt 0..n-1, ohne Division. */
+/**
+ * @brief Gleichverteilt 0..n-1, ohne Division.
+ *
+ * @param r Zufallszahl (wl_rand()).
+ * @param n Obergrenze, ausschliesslich.
+ * @return Wert in 0..n-1.
+ */
 static inline uint wl_below(uint32_t r, uint n)
 {
     return (uint) (((uint64_t) r * n) >> 32);
@@ -376,16 +454,36 @@ static inline uint wl_below(uint32_t r, uint n)
 #define WL_SEQ_MASK   0x7ffffu
 #define WL_KIND_REQ   (1u << 19)
 
+/**
+ * @brief Nutzlast einer Anfrage.
+ *
+ * @param target Zielknoten.
+ * @param seq    Nummer der Anfrage an dieses Ziel im Slot.
+ * @return [ADRESSE:4][ART=1][NUMMER:19].
+ */
 static inline uint32_t wl_request_payload(uint target, uint32_t seq)
 {
     return ((target & 0xfu) << 20) | WL_KIND_REQ | (seq & WL_SEQ_MASK);
 }
 
+/**
+ * @brief Nutzlast einer Antwort.
+ *
+ * @param node Antwortender Knoten.
+ * @param seq  Nummer der beantworteten Anfrage.
+ * @return [ADRESSE:4][ART=0][NUMMER:19].
+ */
 static inline uint32_t wl_response_payload(uint node, uint32_t seq)
 {
     return ((node & 0xfu) << 20) | (seq & WL_SEQ_MASK);
 }
 
+/**
+ * @brief Name einer Routing-Strategie fuer die Protokolle.
+ *
+ * @param s 0 oder 1.
+ * @return "e-cube" oder "ausgeglichen".
+ */
 static inline const char *wl_strategy_name(uint s)
 {
     return s ? "ausgeglichen" : "e-cube";

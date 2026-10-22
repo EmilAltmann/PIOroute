@@ -7,7 +7,11 @@
 #include "packet.h"
 #include "senke.h"
 
-/*
+/**
+ * @file senke.c
+ * @brief Hardware-Schicht der Senke: Empfangs-SMs einrichten und neu
+ *        aufsetzen.
+ *
  * Senkenknoten, Adresse 1111.
  *
  * Vier Eingaenge, kein Ausgang. Jedes Paket endet hier, es gibt
@@ -20,9 +24,16 @@
 
 static uint senke_offset;
 
-/*
- * Eine Empfangs-SM fuer Dimension d. Alle Aufrufe laden dasselbe
- * Programm; die Bitanzahl kommt einmalig ueber die FIFO.
+/**
+ * @brief Eine Empfangs-SM fuer Dimension d einrichten und starten.
+ *
+ * Alle Aufrufe benutzen dasselbe Programm link_rx; die Bitanzahl kommt
+ * einmalig ueber die FIFO.
+ *
+ * @param pio    PIO-Block.
+ * @param sm     State-Machine.
+ * @param offset Ladeadresse des Programms link_rx.
+ * @param dim    Eingangsdimension (kanonischer Pinblock).
  */
 static void init_rx(PIO pio, uint sm, uint offset, uint dim)
 {

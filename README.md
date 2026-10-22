@@ -62,3 +62,9 @@ Alle Messungen landen unter `messungen/`.
 | `source/`, `transit/`, `sink/` | die drei Firmwares |
 | `tools/` | Bauen und Flashen (`firmware.py`), Mitschneiden, Auswerten, Langzeittest |
 | `DOKUMENTATION.md` | Aufbau, Protokoll, Annahmen, Grenzen, Ergebnisse, Planung |
+
+## Konventionen
+
+Python-Werkzeuge haben Docstrings im Google-Stil, die Firmware
+Doxygen-Kommentare (Einzelheiten in DOKUMENTATION.md, Abschnitt 1).
+`python3 tools/doku_pruefen.py` prueft das; vor jedem Commit ausfuehren.

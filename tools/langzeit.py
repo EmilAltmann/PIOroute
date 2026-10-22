@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Langzeittest im Lastbetrieb -- zum Laufenlassen ueber Nacht.
+"""Langzeittest im Lastbetrieb -- zum Laufenlassen ueber Nacht.
 
     python3 tools/langzeit.py [--stunden H] [--fehler-reset N]
                               [--max-epoche MIN] [--max-versatz-ms MS]
@@ -115,10 +114,23 @@ RESETARTEN = {
 
 
 def jetzt():
+    """Aktuelle Uhrzeit fuer Protokoll und Bericht.
+
+    Returns:
+        Text 'JJJJ-MM-TT hh:mm:ss'.
+    """
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def dauer(s):
+    """Sekunden als lesbare Dauer.
+
+    Args:
+        s: Dauer in Sekunden.
+
+    Returns:
+        Text wie '7 h 12 min' oder '3 min 05 s'.
+    """
     s = int(s)
     return f"{s // 3600} h {s % 3600 // 60:02d} min" if s >= 3600 else \
         f"{s // 60} min {s % 60:02d} s"
@@ -129,7 +141,15 @@ def dauer(s):
 # ------------------------------------------------------------
 
 class Board:
+    """Ein Board: USB-Konsole, Rohprotokoll und Zustand fuer die Waechter."""
     def __init__(self, addr, ser, rohverz):
+        """Board anlegen; die Konsole wird erst mit oeffnen() geoeffnet.
+
+        Args:
+            addr: Adresse wie '0110'.
+            ser: Flash-Seriennummer.
+            rohverz: Verzeichnis fuer das Rohprotokoll <addr>.log.
+        """
         self.addr, self.ser = addr, ser
         self.fd = None
         self.buf = b""
@@ -144,10 +164,21 @@ class Board:
         self.ppm_alle = []
 
     def pfad(self):
+        """Geraetelink der Konsole.
+
+        Returns:
+            Pfad unter /dev/serial/by-id/, oder None, wenn das Board nicht am
+            USB haengt.
+        """
         g = glob.glob(f"/dev/serial/by-id/*_{self.ser}-if00")
         return g[0] if g else None
 
     def oeffnen(self):
+        """Konsole oeffnen und roh schalten.
+
+        Returns:
+            True, wenn die Konsole offen ist.
+        """
         p = self.pfad()
         if not p:
             return False
@@ -171,6 +202,7 @@ class Board:
         return True
 
     def schliessen(self):
+        """Konsole schliessen; ungesendete Ausgabe wird verworfen."""
         if self.fd is not None:
             try:
                 termios.tcflush(self.fd, termios.TCOFLUSH)
@@ -183,6 +215,14 @@ class Board:
         self.fd = None
 
     def senden(self, daten):
+        """Bytes an das Board senden (z.B. 'r' an die Quelle).
+
+        Args:
+            daten: Bytes.
+
+        Returns:
+            True, wenn sie geschrieben wurden.
+        """
         if self.fd is None:
             return False
         try:
@@ -197,7 +237,13 @@ class Board:
 # ------------------------------------------------------------
 
 class Langzeit:
+    """Der Langzeittest: liest alle Boards, wertet Slots aus, setzt zurueck."""
     def __init__(self, args):
+        """Messverzeichnis, Boards und Bilanz anlegen.
+
+        Args:
+            args: Kommandozeilenargumente (argparse.Namespace).
+        """
         self.args = args
         self.verz = Path(args.verz)
         (self.verz / "roh").mkdir(parents=True, exist_ok=True)
@@ -267,6 +313,11 @@ class Langzeit:
     # ---------------- Ereignisse ----------------
 
     def ereignis(self, text):
+        """Ein Ereignis protokollieren: ereignisse.log, Bericht und Konsole.
+
+        Args:
+            text: Beschreibung.
+        """
         z = f"{jetzt()}  [Epoche {self.epoche}]  {text}"
         self.ereignislog.write(z + "\n")
         self.ereignisse.append(z)
@@ -275,6 +326,11 @@ class Langzeit:
     # ---------------- Geraete ----------------
 
     def geraete_pruefen(self):
+        """Nicht verbundene Boards oeffnen, sobald sie am USB auftauchen.
+
+        Kommt die Quelle nach einer Trennung zurueck, wird ein Reset
+        nachgeholt -- ob sie neu gestartet ist, ist unbekannt.
+        """
         for b in self.boards.values():
             if b.fd is None and b.oeffnen():
                 self.sel.register(b.fd, selectors.EVENT_READ, b)
@@ -285,6 +341,14 @@ class Langzeit:
                     self.r_nachholen = time.monotonic() + 3
 
     def verloren(self, b):
+        """Ein Board ist vom USB verschwunden.
+
+        Ausserhalb des erwarteten Fensters nach einem Reset loest das einen
+        Wuerfel-Reset aus.
+
+        Args:
+            b: Das Board.
+        """
         self.sel.unregister(b.fd)
         b.schliessen()
         seit_reset = time.monotonic() - self.reset_zeit
@@ -297,6 +361,12 @@ class Langzeit:
             self.reset(f"Knoten {b.addr} vom USB getrennt", "usb_getrennt")
 
     def lesen(self, b, t):
+        """Verfuegbare Daten eines Boards lesen und in Zeilen zerlegen.
+
+        Args:
+            b: Das Board.
+            t: Ankunftszeit (time.monotonic()) fuer alle gelesenen Zeilen.
+        """
         try:
             daten = os.read(b.fd, 65536)
         except BlockingIOError:
@@ -318,6 +388,16 @@ class Langzeit:
     # ---------------- Zeilen ----------------
 
     def zeile(self, b, z, t):
+        """Eine Protokollzeile verarbeiten.
+
+        Erkennt Neustartmarken und Startmeldungen, prueft die Firmware gegen
+        --ziele und --route und sortiert Slotberichte nach Slot ein.
+
+        Args:
+            b: Das Board, von dem die Zeile kam.
+            z: Die Zeile.
+            t: Ankunftszeit.
+        """
         seit_reset = t - self.reset_zeit
 
         if z.startswith(("=== Einzelpfad", "=== Knotentest", "BENCH", "NT")):
@@ -394,6 +474,13 @@ class Langzeit:
     # ---------------- Resets ----------------
 
     def neue_epoche(self, grund, art, t):
+        """Eine neue Epoche beginnen: Buchfuehrung zuruecksetzen, Reset vermerken.
+
+        Args:
+            grund: Text fuer Protokoll und Bericht.
+            art: Schluessel aus RESETARTEN.
+            t: Zeitpunkt (time.monotonic()).
+        """
         self.epoche_abschliessen(grund)
         self.resets[art] += 1
         self.reset_liste.append((jetzt(), self.epoche, grund))
@@ -410,6 +497,15 @@ class Langzeit:
         self.ereignis(f"RESET -> Epoche {self.epoche}: {grund}")
 
     def reset(self, grund, art):
+        """Den Wuerfel zuruecksetzen ('r' an die Quelle).
+
+        Laeuft schon ein Reset, passiert nichts. Ist die Quelle nicht
+        erreichbar, wird sie per picotool neu gestartet.
+
+        Args:
+            grund: Text fuer Protokoll und Bericht.
+            art: Schluessel aus RESETARTEN.
+        """
         t = time.monotonic()
         if self.warte_auf_start and t - self.reset_zeit < ERWARTET_S + 5:
             return      # laeuft schon
@@ -419,6 +515,12 @@ class Langzeit:
             self.quelle_neu_starten()
 
     def quelle_neu_starten(self):
+        """Die Quelle per picotool neu starten.
+
+        Nach dem Neustart setzt sie den Wuerfel selbst zurueck; weil die
+        Meldung dazu verloren gehen kann, wird nach dem Wiederverbinden ein
+        'r' nachgeschickt.
+        """
         self.quelle_reboots += 1
         subprocess.run([str(firmware.PICOTOOL), "reboot", "-f", "--ser",
                         self.boards[QUELLE].ser],
@@ -430,6 +532,11 @@ class Langzeit:
         self.reset_zeit = time.monotonic()
 
     def epoche_bestaetigt(self, t):
+        """Die Quelle hat den Reset bestaetigt: Die Epoche laeuft.
+
+        Args:
+            t: Zeitpunkt der Bestaetigung.
+        """
         self.warte_auf_start = False
         self.epoche_start = t
         self.letzter_wltx = t + EPOCH_S
@@ -438,6 +545,11 @@ class Langzeit:
         self.ereignis(f"Epoche {self.epoche} laeuft")
 
     def epoche_abschliessen(self, grund):
+        """Die laufende Epoche abschliessen und ihre Drift festhalten.
+
+        Args:
+            grund: Warum sie endet.
+        """
         if self.ep:
             self.ep["dauer"] = time.monotonic() - self.ep["t"]
             self.ep["ende"] = grund
@@ -450,6 +562,15 @@ class Langzeit:
             self.ep = None
 
     def waechter(self, t):
+        """Zeitgesteuerte Pruefungen, einmal je Schleifendurchlauf.
+
+        Holt Resets nach, startet eine stumme Quelle neu, verbindet stumme
+        Anschluesse neu, erkennt eine schweigende Quelle und beendet Epochen
+        nach --max-epoche.
+
+        Args:
+            t: Jetzt (time.monotonic()).
+        """
         if self.r_nachholen is not None and t >= self.r_nachholen:
             self.r_nachholen = None
             if self.warte_auf_start:
@@ -501,6 +622,11 @@ class Langzeit:
     # ---------------- Slots ----------------
 
     def slots_abschliessen(self, t):
+        """Slots auswerten, deren Berichte vollstaendig sind oder deren Frist um ist.
+
+        Args:
+            t: Jetzt (time.monotonic()).
+        """
         for key in sorted(self.pending):
             e = self.pending[key]
             if len(e["teile"]) == len(self.boards) or t - e["t0"] > SLOT_FRIST_S:
@@ -511,6 +637,15 @@ class Langzeit:
                     break
 
     def slot(self, key, teile):
+        """Einen Slot auswerten: Quelle, Knoten und Senke abgleichen.
+
+        Fuehrt die Bilanz, schreibt die Zeile in slots.csv, misst den
+        Uhrversatz und entscheidet ueber einen Reset (nach_slot()).
+
+        Args:
+            key: (epoche, durchlauf, slot).
+            teile: Dict Adresse -> (Felder des Berichts, Ankunftszeit).
+        """
         q = teile.get(QUELLE, (None,))[0]
         s = teile.get(SENKE, (None,))[0]
         fehlend = sorted(a for a in self.boards if a not in teile)
@@ -661,7 +796,13 @@ class Langzeit:
         self.nach_slot(fehlend, spanne, fehlerhaft)
 
     def nach_slot(self, fehlend, spanne, fehlerhaft):
-        """Entscheidet nach jedem Slot, ob zurueckgesetzt wird."""
+        """Nach jedem Slot entscheiden, ob zurueckgesetzt wird.
+
+        Args:
+            fehlend: Adressen ohne Bericht in diesem Slot.
+            spanne: Spanne der Ankunftszeiten in s, oder None.
+            fehlerhaft: Hatte der Slot Fehler?
+        """
         self.vorher_fehler = fehlerhaft
         self.fehler_in_folge = self.fehler_in_folge + 1 if fehlerhaft else 0
 
@@ -688,6 +829,7 @@ class Langzeit:
     # ---------------- Bericht ----------------
 
     def bericht(self):
+        """bericht.md neu schreiben (atomar ueber eine temporaere Datei)."""
         t = time.monotonic()
         L = []
         w = L.append
@@ -818,6 +960,11 @@ class Langzeit:
     # ---------------- Ablauf ----------------
 
     def beenden(self, grund):
+        """Den Test beenden; die Hauptschleife laeuft danach aus.
+
+        Args:
+            grund: Text fuer Protokoll und Bericht.
+        """
         if self.laeuft:
             self.laeuft = False
             self.ende_grund = grund
@@ -826,6 +973,7 @@ class Langzeit:
     def lauf(self):
         # Relativ zum Projekt, damit kein Benutzer- oder Ordnername
         # in den Protokollen landet.
+        """Hauptschleife: lesen, auswerten, bewachen, berichten -- bis zum Ende."""
         try:
             ablage = self.verz.resolve().relative_to(ROOT)
         except ValueError:
@@ -867,6 +1015,15 @@ class Langzeit:
 
 
 def drift_ppm(pkte):
+    """Drift einer Uhr aus der Steigung des Versatzes.
+
+    Args:
+        pkte: Liste von (t_quelle, versatz) in Sekunden.
+
+    Returns:
+        Drift in ppm (+ = langsamer als die Quelle), oder None bei weniger
+        als 20 Punkten oder weniger als 120 s Messdauer.
+    """
     if len(pkte) < 20 or pkte[-1][0] - pkte[0][0] < 120:
         return None
     xs = [p[0] for p in pkte]
@@ -879,6 +1036,7 @@ def drift_ppm(pkte):
 
 
 def main():
+    """Kommandozeile auswerten, bei Bedarf flashen und den Test starten."""
     ap = argparse.ArgumentParser(description="Langzeittest im Lastbetrieb")
     ap.add_argument("--stunden", type=float, default=0,
                     help="geplante Dauer, 0 = bis Strg+C (Std.)")
