@@ -1,0 +1,153 @@
+.program cube_router
+.side_set 2 opt
+.origin 0
+
+; ============================================================
+; Router-Stufe eines Transitknotens, laeuft in PIO1.
+;
+; Der Router sieht die Eingaenge nicht. Er bekommt seine Bits ueber
+; einen internen 3-Draht-Link von der jeweils arbitrierten
+; Eingangsstufe. Aus seiner Sicht gibt es genau EINEN Eingang --
+; der Code ist damit unabhaengig von der Zahl der Eingaenge, und
+; ein weiterer Eingang kostet hier keine Instruktion.
+;
+; ------------------------------------------------------------
+; Sprungtabelle wird zur Laufzeit gefuellt
+; ------------------------------------------------------------
+;
+; Die vier Eintraege an den Adressen 0..3 haengen von der
+; Knotenadresse ab: welche Dimensionen Ausgang sind und wo LOCAL
+; liegt. Sie werden deshalb NICHT hier festgelegt, sondern von der
+; CPU vor dem Laden in das Instruktionsarray gepatcht. Damit gibt
+; es EIN Firmware-Image fuer alle Transitknoten.
+;
+; Zwei Bit statt drei: Ein Transitknoten hat hoechstens drei
+; Ausgaenge plus LOCAL, also vier Ziele. Die eingesparten vier
+; Tabelleneintraege sind genau das, was der Knoten mit drei
+; Ausgaengen zum Hineinpassen braucht.
+;
+; ------------------------------------------------------------
+; Keine Bit-Flusskontrolle auf der Ausgangsseite
+; ------------------------------------------------------------
+;
+; Die Eingangsstufe der Gegenseite haelt den Arbitrierungs-Token
+; fuer das ganze Paket und blockiert deshalb nie mitten im Paket. Der
+; Ausgang braucht darum nur Flusskontrolle auf PAKETebene: einmal
+; auf READY des Ziels warten, dann durchstreamen. Genau das macht
+; die gemeinsame Bitschleife fuer alle Ziele moeglich.
+;
+; ------------------------------------------------------------
+; Pins
+; ------------------------------------------------------------
+;
+;   INT_DATA     Eingang, IN-Basis      (intern)
+;   INT_STROBE   Eingang, IN-Basis + 1  (intern)
+;   INT_READY    Ausgang, Side-Set-Bit 0 (intern)
+;   OUT_STROBE   Ausgang, Side-Set-Bit 1 (gemeinsam)
+;   OUT_DATA     Ausgang, OUT-Gruppe     (gemeinsam)
+;   SEL_*        Ausgang, SET-Gruppe     (je Ausgang)
+;   RDY_*        Eingang                 (je Ausgang)
+;
+; Side-Set-Werte:
+;
+;   side 0   INT_READY=0  OUT_STROBE=0
+;   side 1   INT_READY=1  OUT_STROBE=0
+;   side 2   INT_READY=0  OUT_STROBE=1
+; ============================================================
+
+; ------------------------------------------------------------
+; Sprungtabelle, Adressen 0..3. Die Platzhalter werden vor dem
+; Laden durch die CPU ersetzt.
+; ------------------------------------------------------------
+
+public jump_table:
+    jmp entry             ; Ziel 0
+    jmp entry             ; Ziel 1
+    jmp entry             ; Ziel 2
+    jmp entry             ; Ziel 3
+
+.wrap_target
+public entry:
+    ; Y = 0 heisst "weiterleiten", Y = 1 heisst "lokal zustellen".
+    set y, 0              side 0
+    set x, 1              side 0
+
+read_token:
+    wait 1 pin 1          side 1
+    in pins, 1            side 0
+    wait 0 pin 1          side 0
+    jmp x-- read_token    side 0
+
+    mov osr, isr          side 0
+    out pc, 2             side 0
+
+; ------------------------------------------------------------
+; Zielpfade. Von der CPU werden nur die Tabelleneintraege
+; gepatcht; die Pfade selbst stehen fest und werden ueber die
+; Pin-Konfiguration auf die richtigen Leitungen gelegt.
+;
+; SET rastet ein, deshalb genuegt SELECT einmal pro Paket.
+; ------------------------------------------------------------
+
+; Die GPIO-Nummer im WAIT ist ein Platzhalter: welche READY-
+; Leitung ein Ausgang benutzt, haengt von der Knotenadresse ab.
+; Die CPU patcht sie vor dem Laden, genau wie die Sprungtabelle.
+
+public forward_a:
+    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
+    ; meldet READY erst, wenn er SELECT gesehen hat und in
+    ; der Empfangsschleife steht -- die umgekehrte
+    ; Reihenfolge wuerde deshalb verklemmen.
+    set pins, 1           side 0
+    wait 1 gpio 0         side 0    ; READY des Ziels, gepatcht
+    jmp forward_start     side 0
+
+public forward_b:
+    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
+    ; meldet READY erst, wenn er SELECT gesehen hat und in
+    ; der Empfangsschleife steht -- die umgekehrte
+    ; Reihenfolge wuerde deshalb verklemmen.
+    set pins, 2           side 0
+    wait 1 gpio 0         side 0
+    jmp forward_start     side 0
+
+public forward_c:
+    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
+    ; meldet READY erst, wenn er SELECT gesehen hat und in
+    ; der Empfangsschleife steht -- die umgekehrte
+    ; Reihenfolge wuerde deshalb verklemmen.
+    set pins, 4           side 0
+    wait 1 gpio 0         side 0
+    jmp forward_start     side 0
+
+public local_deliver:
+    ; Kein SELECT: das Paket verlaesst den Knoten nicht.
+    set y, 1              side 0
+
+forward_start:
+    set x, 31             side 0
+
+forward_loop:
+    wait 1 pin 1          side 1
+    in pins, 1            side 0
+    wait 0 pin 1          side 0
+
+    ; MOV PINS schreibt ueber das OUT-Mapping, also das LSB des
+    ; ISR auf die gemeinsame OUT_DATA-Leitung.
+    mov pins, isr         side 0
+
+    nop                   side 2 [3]
+
+    jmp x-- forward_loop  side 0
+
+    ; SELECT loeschen -- es rahmt das Paket fuer die Gegenseite.
+    set pins, 0           side 0
+
+    ; Weitergeleitet? Dann ist der Knoten fertig.
+    jmp !y entry          side 0
+
+    ; Lokal: das vollstaendige Paket steht im ISR und geht an die
+    ; CPU. Blockiert bei voller FIFO -- der Rueckstau der lokalen
+    ; Senke.
+    push block            side 0
+.wrap

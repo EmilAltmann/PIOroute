@@ -1,0 +1,151 @@
+#!/bin/bash
+# ============================================================
+# Boards im BOOTSEL-Modus: auflisten, flashen, loeschen
+# ============================================================
+#
+# Im BOOTSEL-Modus gibt es keine Firmware und damit keinen
+# Produktstring. Auch die USB-Seriennummer des Boot-ROMs taugt nicht
+# zur Unterscheidung: Zwei verschiedene Boards haben dieselbe
+# gemeldet.
+#
+# Eindeutig bleibt der USB-PORT. tools/ports.map haelt fest, an
+# welchem Port welche Adresse haengt -- aufgenommen, solange die
+# Boards noch mit Firmware liefen und sich ueber ihre
+# Flash-Seriennummer zweifelsfrei auswiesen.
+#
+# Wird ein Board umgesteckt, stimmt die Zuordnung nicht mehr. Nach
+# dem Flashen prueft "cube list" deshalb wieder ueber die
+# Flash-Seriennummer und meldet jede Verwechslung.
+#
+#   bootsel list
+#   bootsel flash <adresse> <datei.uf2>
+#   bootsel loeschen-alle            alle mit flash_nuke loeschen
+#   bootsel flash-alle               alle mit dem aktuellen Build
+# ============================================================
+
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PORTS="$ROOT/tools/ports.map"
+MAP="$ROOT/tools/boards.map"
+PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
+NUKE="$ROOT/tools/flash_nuke.uf2"
+
+port_of()  { awk -v A="$1" '$1==A{print $2}' "$PORTS"; }
+addr_of()  { awk -v P="$1" '$2==P{print $1}' "$PORTS"; }
+
+# BOOTSEL-Geraet an einem Port?
+is_bootsel() {
+    local p="/sys/bus/usb/devices/$1"
+    [ -f "$p/idProduct" ] && [ "$(cat "$p/idVendor"):$(cat "$p/idProduct")" = "2e8a:0003" ]
+}
+
+# Blockgeraet (Partition) des BOOTSEL-Laufwerks an einem Port.
+# Die Partition erscheint einen Moment nach dem Laufwerk selbst --
+# ohne sie scheitert das Einhaengen. Deshalb nur sie zurueckgeben.
+block_of() {
+    local b
+    b="$(ls -d /sys/bus/usb/devices/"$1"/"$1":1.0/host*/target*/*/block/* 2>/dev/null | head -1)"
+    [ -n "$b" ] || return 1
+    b="$(basename "$b")"
+    [ -e "/dev/${b}1" ] || return 1
+    echo "/dev/${b}1"
+}
+
+# Einhaengen braucht nach dem Anmelden einen Moment -- sofort
+# versucht, scheitert es. Deshalb mehrfach.
+mount_of() {
+    local dev="$1" m w
+    for w in $(seq 1 20); do
+        m="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
+        [ -n "$m" ] && { echo "$m"; return 0; }
+        udisksctl mount -b "$dev" >/dev/null 2>&1
+        sleep 0.5
+    done
+    return 1
+}
+
+warte_bootsel() {   # port, sekunden
+    local w
+    for w in $(seq 1 $(( $2 * 2 ))); do
+        is_bootsel "$1" && block_of "$1" >/dev/null && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+cmd_list() {
+    local p a dev
+    printf "%-8s %-12s %-10s %s\n" ADRESSE PORT GERAET ZUSTAND
+    while read -r a p; do
+        if is_bootsel "$p"; then
+            dev="$(block_of "$p")"
+            printf "%-8s %-12s %-10s %s\n" "$a" "$p" "${dev:--}" "BOOTSEL"
+        elif [ -f "/sys/bus/usb/devices/$p/product" ]; then
+            printf "%-8s %-12s %-10s %s\n" "$a" "$p" "-" "$(cat /sys/bus/usb/devices/$p/product)"
+        else
+            printf "%-8s %-12s %-10s %s\n" "$a" "$p" "-" "nicht angeschlossen"
+        fi
+    done < "$PORTS"
+}
+
+# In den BOOTSEL-Modus schicken (falls noch Firmware laeuft).
+nach_bootsel() {
+    local a="$1" p ser v
+    p="$(port_of "$a")"
+    is_bootsel "$p" && return 0
+    ser="$(awk -v A="$a" '$1==A{print $2}' "$MAP")"
+    for v in 1 2; do
+        "$PICOTOOL" reboot -u -f --ser "$ser" >/dev/null 2>&1
+        warte_bootsel "$p" 15 && return 0
+    done
+    return 1
+}
+
+cmd_flash() {
+    local a="$1" uf2="$2" p dev mnt
+    p="$(port_of "$a")"
+    [ -n "$p" ] || { echo "$a: kein Port bekannt" >&2; return 1; }
+    nach_bootsel "$a" || { echo "$a: kein BOOTSEL an Port $p" >&2; return 1; }
+    dev="$(block_of "$p")"; mnt="$(mount_of "$dev")"
+    [ -n "$mnt" ] || { echo "$a: Laufwerk $dev nicht eingehaengt" >&2; return 1; }
+    cp "$uf2" "$mnt/" && sync
+}
+
+cmd_loeschen_alle() {
+    local a p fail=""
+    [ -f "$NUKE" ] || { echo "Fehlt: $NUKE" >&2; return 1; }
+    while read -r a p; do
+        printf "%s (Port %s): " "$a" "$p"
+        if ! cmd_flash "$a" "$NUKE"; then echo "FEHLGESCHLAGEN"; fail="$fail $a"; continue; fi
+        # flash_nuke loescht und startet wieder in den BOOTSEL-Modus.
+        sleep 1
+        if warte_bootsel "$p" 20; then echo "geloescht, BOOTSEL"; else echo "nicht zurueck"; fail="$fail $a"; fi
+    done < "$PORTS"
+    echo "fehlgeschlagen:${fail:- keine}"
+}
+
+cmd_flash_alle() {
+    local a p uf2 fail=""
+    while read -r a p; do
+        case "$a" in
+            0000) uf2="$ROOT/build/source/cube_source.uf2" ;;
+            1111) uf2="$ROOT/build/sink/cube_sink.uf2" ;;
+            *)    uf2="$ROOT/build/transit/cube_transit_$a.uf2" ;;
+        esac
+        printf "%s (Port %s): " "$a" "$p"
+        cmd_flash "$a" "$uf2" && echo "geflasht" || { echo "FEHLGESCHLAGEN"; fail="$fail $a"; }
+        sleep 1
+    done < "$PORTS"
+    echo "fehlgeschlagen:${fail:- keine}"
+    echo "Pruefung ueber die Flash-Seriennummern:"
+    sleep 5
+    "$ROOT/tools/cube" list
+}
+
+case "${1:-list}" in
+    list)            cmd_list ;;
+    flash)           shift; cmd_flash "$@" ;;
+    loeschen-alle)   cmd_loeschen_alle ;;
+    flash-alle)      cmd_flash_alle ;;
+    *) echo "Aufruf: bootsel {list | flash <adr> <uf2> | loeschen-alle | flash-alle}" >&2 ;;
+esac

@@ -1,0 +1,155 @@
+.program input_stage
+.side_set 1 opt
+
+; ============================================================
+; Eingangsstufe eines Transitknotens, laeuft in PIO0 --
+; EIN Programm fuer alle Eingaenge.
+;
+; Alles Linkspezifische kommt aus der Pin-BASIS der jeweiligen SM:
+;
+;   IN-Basis + 0   eigenes DATA     Eingang
+;   IN-Basis + 1   eigenes STROBE   Eingang
+;   jmp_pin        eigenes SELECT   Eingang
+;   Side-Set  0    eigenes READY    Ausgang
+;
+;   OUT-Basis      INT_DATA    gemeinsam
+;   SET-Basis      INT_STROBE  gemeinsam
+;   INT_READY_GPIO INT_READY   gemeinsam, vom Router
+;
+; ------------------------------------------------------------
+; Erst den Token, dann pruefen -- nicht umgekehrt
+; ------------------------------------------------------------
+;
+; Frueher wurde erst ein ganzes Paket gepuffert und DANACH der
+; Token geholt. Das hatte einen toedlichen Nebeneffekt: Eine Stufe
+; ohne Verkehr stand am SELECT-Wait und nahm ihren Token gar nicht
+; entgegen. Er blieb auf ihrem Ring-Platz liegen, und die anderen
+; Eingaenge verhungerten. Solange jeder Eingang staendig Verkehr
+; hatte, fiel das nie auf -- in einem echten Wuerfel sind stille
+; Eingaenge aber die Regel.
+;
+; Jetzt haelt jede Stufe den Token nur so lange, wie sie ihn
+; braucht: annehmen, mit JMP PIN pruefen ob SELECT anliegt, und
+; sofort weiterreichen, wenn nichts zu tun ist.
+;
+; Der Preis ist Parallelitaet: Waehrend eine Stufe empfaengt, haelt
+; sie den Token, die anderen koennen also nicht gleichzeitig
+; empfangen. Das kostet Durchsatz, ist aber die Voraussetzung
+; dafuer, dass ein Knoten mit ruhigen Eingaengen ueberhaupt
+; funktioniert.
+;
+; ------------------------------------------------------------
+; Was READY bedeutet -- und was es frueher faelschlich bedeutete
+; ------------------------------------------------------------
+;
+; Der Sender prueft READY EINMAL vor dem Paket und schiebt danach
+; alle Bits mit festem Strobe hinaus, ohne pro Bit zu quittieren.
+; READY muss deshalb eine Zusage sein: "ich stehe in der
+; Empfangsschleife und verliere kein Bit".
+;
+; Frueher lag READY schon oben, waehrend die Stufe auf ihren Token
+; wartete. Das war eine Luege. Solange der Token in wenigen Zyklen
+; herumkam, fiel sie nie auf -- die Stufe war praktisch immer sofort
+; am Empfangen. Sobald aber ein Einspeiser im Ring sitzt, haelt der
+; den Token fuer ein ganzes Paket. Die Stufe stand dann mehrere
+; hundert Zyklen mit READY oben da und nahm nichts an, waehrend der
+; Vorgaenger ins Leere sendete. Die Rahmung war ab da dauerhaft hin,
+; denn der Empfang zaehlt stur 32 Bit ab und faengt sich nie wieder.
+;
+; Jetzt geht READY erst bei have_packet hoch, also nachdem SELECT
+; gesehen und der Empfang beschlossen ist. Ein Sender kann damit
+; nicht mehr auf einen Zustand hereinfallen, der nur "beschaeftigt"
+; heisst.
+;
+; Die Pegelpruefung mit JMP PIN genuegt weiterhin: Ein Sender haelt
+; SELECT oben, bis er senden darf, und eine neue SELECT-Flanke kann
+; nicht entstehen, waehrend diese Stufe mitten im Paket steckt --
+; denn es ist derselbe Sender, und der ist gerade beschaeftigt.
+;
+; Belegt 24 von 32 Instruktionen in PIO0.
+; ============================================================
+
+.define PUBLIC INT_READY_GPIO 26
+
+.wrap_target
+token_wait:
+    ; READY UNTEN, solange wir den Token nicht haben.
+    ;
+    ; Das ist der Kern: READY bedeutet "ich nehme deine Bits JETZT
+    ; an", nicht "ich bin irgendwo in meiner Warteschleife". Ein
+    ; Sender, der auf READY wartet, wartet hier korrekterweise
+    ; weiter -- er darf erst losschicken, wenn diese Stufe wirklich
+    ; in der Empfangsschleife steht.
+    wait 1 irq 0 rel      side 0
+
+    ; Token in der Hand. SELECT pruefen -- READY bleibt dabei UNTEN,
+    ; denn noch ist nichts entschieden. Ein kurzer READY-Puls hier
+    ; waere fatal: Der Sender koennte ihn als Empfangsbereitschaft
+    ; lesen, waehrend wir den Token schon weitergereicht haben.
+    jmp pin have_packet   side 0
+
+    ; Nichts zu tun -- Token sofort weiterreichen, sonst verhungern
+    ; die anderen Eingaenge.
+    irq set 1 rel         side 0
+    jmp token_wait        side 0
+
+have_packet:
+    ; Ab hier sind wir festgelegt: READY geht hoch und bleibt es
+    ; ueber das ganze Paket. Erst dieses Signal gibt dem Sender
+    ; frei.
+    set x, 31             side 1
+
+rx_bit:
+    ; READY oben und auf das Strobe des Vorgaengers warten.
+    wait 1 pin 1          side 1
+
+    ; Bit uebernehmen und READY zugleich zuruecknehmen -- die
+    ; Quittung, auf die der Sender wartet.
+    in pins, 1            side 0
+    wait 0 pin 1          side 0
+
+    jmp x-- rx_bit        side 0
+
+; ------------------------------------------------------------
+; Paket vollstaendig im ISR. Die Empfangsschleife hat nirgends
+; blockiert -- deshalb braucht der Ausgang des Vorgaengers keine
+; Flusskontrolle pro Bit.
+; ------------------------------------------------------------
+
+    mov osr, isr          side 0
+
+; ------------------------------------------------------------
+; Ab hier ist der Code GEMEINSAM mit dem Einspeiser.
+;
+; Er schiebt heraus, was im OSR steht -- gleichgueltig, ob es aus
+; einem Link kam oder aus der CPU-FIFO. Der Einspeiser springt
+; deshalb direkt hierher, statt dieselben zwoelf Instruktionen ein
+; zweites Mal zu belegen; im Instruktionsbudget von PIO0 waere
+; dafuer kein Platz.
+; ------------------------------------------------------------
+
+public relay_prologue:
+    ; Y unterscheidet die beiden Durchlaeufe der Relay-Schleife.
+    set y, 1              side 0
+    set x, 31             side 0
+
+relay_bit:
+    wait 1 gpio INT_READY_GPIO   side 0
+    out pins, 1                  side 0
+    set pins, 1                  side 0
+    wait 0 gpio INT_READY_GPIO   side 0
+    set pins, 0                  side 0
+    jmp x-- relay_bit            side 0
+
+    ; Zweiter Durchlauf: die Fuellbits, die der Router hinten
+    ; anhaengt, damit wieder 32 Bit hinausgehen.
+    jmp !y relay_done     side 0
+    set y, 0              side 0
+    mov osr, null         side 0
+    set x, 1              side 0
+    jmp relay_bit         side 0
+
+relay_done:
+    ; Token an die naechste State-Machine weiterreichen.
+    irq set 1 rel         side 0
+.wrap

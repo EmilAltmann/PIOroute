@@ -1,0 +1,68 @@
+.program injector
+.side_set 1 opt
+
+; ============================================================
+; Lokale Einspeisung -- der Weg der CPU ins Netz.
+;
+; Aus Sicht des Routers ist der Einspeiser nichts anderes als eine
+; weitere Eingangsstufe: Er nimmt am Token-Ring teil und schiebt
+; sein Paket ueber denselben internen Link. Nur die Quelle des
+; Pakets ist eine andere -- die TX-FIFO statt eines Links.
+;
+; ------------------------------------------------------------
+; Nur ein Vorspann, kein eigenes Relay
+; ------------------------------------------------------------
+;
+; Das Herausschieben auf den internen Link ist Bit fuer Bit
+; dasselbe wie in der Eingangsstufe. Da PIO-Instruktionsspeicher
+; blockweise geteilt wird, springt der Einspeiser einfach in deren
+; Relay-Teil, statt ihn zu verdoppeln -- die zwoelf Instruktionen
+; waeren sonst nicht unterzubringen.
+;
+; Das Sprungziel steht erst zur Laufzeit fest und wird von der CPU
+; in die letzte Instruktion gepatcht. Ebenso wird der Wrap dieser
+; SM auf das Ende des gemeinsamen Relays gelegt, damit sie danach
+; wieder hier oben landet und nicht in der Eingangsstufe.
+;
+; ------------------------------------------------------------
+; Warum MOV X, STATUS und nicht einfach PULL
+; ------------------------------------------------------------
+;
+; Wer den Token haelt, darf auf nichts blockieren, das ausserhalb
+; des Rings liegt. Ein PULL BLOCK auf eine leere FIFO wuerde den
+; Token genau so lange festhalten, wie die CPU nichts einspeist --
+; der Knoten fiele dabei komplett aus.
+;
+; MOV X, STATUS liefert mit STATUS_TX_LESSTHAN 1 alles Einsen,
+; solange die FIFO leer ist. Damit laesst sich "habe ich Arbeit?"
+; pruefen statt darauf zu warten -- dasselbe Muster wie JMP PIN
+; auf SELECT bei der Eingangsstufe.
+;
+; Ein ungefuetterter Einspeiser verhaelt sich dadurch exakt wie ein
+; reiner Token-Weiterreicher. Freie Ring-Plaetze bekommen deshalb
+; ebenfalls dieses Programm; ein eigenes Weiterreicher-Programm
+; braucht es nicht mehr.
+;
+; Belegt 7 von 32 Instruktionen in PIO0.
+; ============================================================
+
+.wrap_target
+token_wait:
+    wait 1 irq 0 rel
+
+    ; FIFO leer? Dann ist X alles Einsen.
+    mov x, status
+    jmp !x have_packet
+
+    ; Nichts zu tun -- Token sofort weiterreichen.
+    irq set 1 rel
+    jmp token_wait
+
+have_packet:
+    ; Paket aus der CPU-FIFO in den OSR.
+    pull block
+
+    ; In den gemeinsamen Relay-Teil der Eingangsstufe. Das Ziel
+    ; patcht die CPU vor dem Laden.
+    jmp 0
+.wrap

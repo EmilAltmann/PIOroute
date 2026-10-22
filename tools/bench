@@ -1,0 +1,344 @@
+#!/bin/bash
+# ============================================================
+# Messlaeufe aufzeichnen und auswerten
+# ============================================================
+#
+#   bench lauf [durchlaeufe] [verzeichnis]     Einzelpfad-Benchmark
+#   bench last [durchlaeufe] [verzeichnis]     Lastbetrieb
+#   bench knoten <adr|alle> [durchlaeufe]      Knotentest (baut, flasht)
+#   bench auswerten <verzeichnis>
+#   bench plan [von] [bis]
+#
+# lauf und last setzen voraus, dass alle 16 Boards die passende
+# Firmware tragen (bauen, dann tools/bootsel flash-alle).
+#
+# Der Ablauf im Ganzen:
+#
+#   1. Fuer jedes Board aus boards.map laeuft ein Leser, der sich
+#      ueber die SERIENNUMMER bindet -- nicht ueber /dev/ttyACMn.
+#      Die Nummern wandern beim Wiederanmelden, die Seriennummer
+#      nicht. Genau daran sind frueher reihenweise Messungen
+#      gescheitert.
+#
+#   2. Die Quelle bekommt ein 'r'. Sie zieht die RUN-Leitung,
+#      laesst sie los -- und damit starten die Uhren aller
+#      fuenfzehn Knoten gemeinsam. Ab hier rechnet jeder denselben
+#      Zeitplan aus, ohne dass ein Steuerbyte noetig waere.
+#
+#   3. Nach Ablauf werten wir aus.
+#
+# Die Leser verbinden sich selbsttaetig neu. Sie muessen das auch:
+# Der Reset meldet fuenfzehn USB-Geraete ab und wieder an.
+# ============================================================
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MAP="$ROOT/tools/boards.map"
+BENCH_H="$ROOT/common/bench.h"
+PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
+
+konst() {
+    sed -n "s/^#define $1[[:space:]]\+\([0-9]\+\)u\?.*/\1/p" "$BENCH_H" \
+        | head -1
+}
+
+SLOT_MS="$(konst BENCH_SLOT_MS)"
+START_MS="$(konst BENCH_START_MS)"
+GUARD_MS="$(konst BENCH_GUARD_MS)"
+EPOCH_MS="$(konst BENCH_EPOCH_MS)"
+PFADE="$(konst BENCH_PATHS)"
+SEND_MS=$(( SLOT_MS - START_MS - GUARD_MS ))
+RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
+
+# Geraet einer Seriennummer, oder leer.
+geraet() {
+    ls /dev/serial/by-id/*_"$1"-if00 2>/dev/null | head -1
+}
+
+# Ein Board mitschneiden, bis die Frist abgelaufen ist.
+leser() {
+    local ser="$1" out="$2" ende="$3" link rest
+
+    while :; do
+        rest=$(( ende - $(date +%s) ))
+        [ "$rest" -gt 0 ] || break
+
+        link="$(geraet "$ser")"
+
+        if [ -n "$link" ]; then
+            stty -F "$link" raw -echo 115200 2>/dev/null
+            timeout "$rest" cat "$link" >> "$out" 2>/dev/null
+        else
+            sleep 0.3
+        fi
+    done
+}
+
+cmd_lauf() {
+    local runden="${1:-1}"
+    local dir="${2:-$ROOT/messungen/$(date +%Y%m%d-%H%M%S)}"
+    local dauer=$(( EPOCH_MS / 1000 + runden * RUNDE_S + 20 ))
+    local ende=$(( $(date +%s) + dauer ))
+    local addr ser n=0 fehlt=""
+
+    mkdir -p "$dir"
+
+    echo "${TITEL:-Einzelpfad-Benchmark}"
+    echo "  $PFADE Slots je Durchlauf, Slot ${SLOT_MS} ms (${SEND_MS} ms Messfenster)"
+    echo "  $runden Durchlauf/Durchlaeufe zu je ${RUNDE_S} s"
+    echo "  Gesamtdauer rund $(( dauer / 60 )) min $(( dauer % 60 )) s"
+    echo "  Ablage: $dir"
+    echo
+
+    while read -r addr ser; do
+        [ -n "$addr" ] || continue
+
+        # Auch fehlende Boards bekommen einen Leser: Direkt nach dem
+        # Flashen melden sie sich erst Sekunden spaeter wieder an,
+        # und der Leser wartet ohnehin auf sein Geraet.
+        if [ -z "$(geraet "$ser")" ]; then
+            fehlt="$fehlt $addr"
+        fi
+
+        : > "$dir/$addr.log"
+        leser "$ser" "$dir/$addr.log" "$ende" &
+        n=$(( n + 1 ))
+    done < "$MAP"
+
+    echo "$n Leser gestartet."
+
+    if [ -n "$fehlt" ]; then
+        echo "Gerade nicht am USB:$fehlt"
+        echo "  Ihre Leser warten; erscheinen sie nicht bis zum Reset,"
+        echo "  fehlen ihre Messungen. Ein Pfad ist nur messbar, wenn sein"
+        echo "  ZIEL mitschneidet."
+    fi
+    echo
+
+    sleep 2
+
+    local quelle
+    quelle="$(geraet "$(awk '$1=="0000"{print $2}' "$MAP")")"
+
+    if [ -z "$quelle" ]; then
+        echo "Die Quelle haengt nicht am USB -- ohne sie gibt es keinen" >&2
+        echo "gemeinsamen Nullpunkt. Abbruch." >&2
+        kill $(jobs -p) 2>/dev/null
+        return 1
+    fi
+
+    echo "Reset ausgeloest, Slot 0 beginnt in $(( EPOCH_MS / 1000 )) s."
+    printf 'r' > "$quelle"
+
+    # ------------------------------------------------------------
+    # Alles vor dem Reset wegwerfen
+    # ------------------------------------------------------------
+    #
+    # Vor dem Reset laufen die Uhren der Boards NICHT synchron --
+    # jedes ist zuletzt zu einem anderen Zeitpunkt gestartet.
+    # Dieselbe Slotnummer meint dann auf zwei Boards verschiedene
+    # Augenblicke, und das sieht in der Auswertung aus wie
+    # abgegriffener Fremdverkehr.
+    #
+    # Fuenf Sekunden liegen sicher dazwischen: Der Reset ist nach
+    # rund zwei Sekunden verdaut, die erste Messzeile kommt erst
+    # nach $(( EPOCH_MS / 1000 + SLOT_MS / 1000 )) Sekunden. Die
+    # Leser haengen mit >> an, ein Leeren wirkt also sofort.
+    sleep 5
+    while read -r addr ser; do
+        [ -n "$addr" ] && [ -f "$dir/$addr.log" ] && : > "$dir/$addr.log"
+    done < "$MAP"
+    echo "Vorlauf verworfen, Messung laeuft."
+
+    wait
+
+    echo
+    echo "Mitschnitt beendet."
+    cmd_auswerten "$dir"
+}
+
+cmd_auswerten() {
+    # Welcher Modus lief, steht in den Protokollen selbst.
+    if grep -qs "^NTRX " "$1"/*.log; then
+        python3 "$ROOT/tools/knoten_auswertung.py" "$1" "$SEND_MS"
+    elif grep -qs "^WLRX " "$1"/*.log; then
+        python3 "$ROOT/tools/last_auswertung.py" "$1" "$SEND_MS"
+    else
+        python3 "$ROOT/tools/bench_auswertung.py" "$1" "$SEND_MS"
+    fi
+}
+
+# Ein Board flashen -- ohne dass picotool je in den Flash schreibt.
+#
+# Frueher schrieb "picotool load" direkt. Brach picotool dabei ab
+# (bei 0011 und 0100 mehrfach geschehen, "Aborted"), blieb ein halb
+# geschriebenes Image zurueck: Das Board startete es, kam nie bis
+# zum USB und war nach jedem Neustart sofort verschwunden. Retten
+# liess es sich nur noch mit flash_nuke und BOOTSEL von Hand.
+#
+# Jetzt darf picotool das Board nur noch in den BOOTSEL-Modus
+# schicken. Geschrieben wird per Dateikopie auf das Laufwerk
+# RPI-RP2. Der Boot-ROM uebernimmt ein UF2 blockweise und startet
+# erst, wenn alle Bloecke da sind -- eine abgebrochene Kopie laesst
+# das Board im BOOTSEL-Modus stehen statt mit Muell im Flash.
+#
+# Es darf dabei immer nur EIN Board im BOOTSEL-Modus sein, sonst
+# waere nicht eindeutig, welches Laufwerk zu welchem Board gehoert.
+bootsel_drive() {
+    lsblk -rno NAME,LABEL 2>/dev/null |
+        awk '$2=="RPI-RP2"{print "/dev/"$1}'
+}
+
+flash_one() {
+    local ser="$1" uf2="$2" dev mnt w
+
+    if [ -n "$(bootsel_drive)" ]; then
+        echo "  Schon ein Board im BOOTSEL-Modus -- Zuordnung unklar." >&2
+        return 1
+    fi
+
+    # Der Neustart in den BOOTSEL-Modus greift nicht immer beim
+    # ersten Mal (bei 0010 beobachtet) -- dann einmal wiederholen.
+    local versuch
+    for versuch in 1 2; do
+        "$PICOTOOL" reboot -u -f --ser "$ser" >/dev/null 2>&1
+        for w in $(seq 1 30); do
+            dev="$(bootsel_drive)"
+            [ -n "$dev" ] && break 2
+            sleep 0.5
+        done
+    done
+    if [ -z "$dev" ] || [ "$(echo "$dev" | wc -l)" -ne 1 ]; then
+        echo "  $ser: kein eindeutiges BOOTSEL-Laufwerk erschienen" >&2
+        return 1
+    fi
+
+    mnt="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
+    if [ -z "$mnt" ]; then
+        udisksctl mount -b "$dev" >/dev/null 2>&1
+        mnt="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
+    fi
+    [ -n "$mnt" ] || return 1
+
+    cp "$uf2" "$mnt/" && sync || return 1
+
+    # Warten, bis das Board mit seiner Seriennummer zurueck ist.
+    for w in $(seq 1 30); do
+        [ -n "$(geraet "$ser")" ] && return 0
+        sleep 0.5
+    done
+    echo "  $ser: nach dem Flashen nicht zurueckgekommen" >&2
+    return 1
+}
+
+# Knotentest: bauen, alle 16 flashen, messen, auswerten.
+#
+# Alle Boards muessen denselben Pruefling kennen -- sie leiten den
+# Zeitplan unabhaengig voneinander daraus ab. Deshalb wird hier
+# immer der ganze Wuerfel neu geflasht.
+cmd_knoten() {
+    local dut="${1:-}" runden="${2:-5}"
+    if ! [[ "$dut" =~ ^[01]{4}$ || "$dut" == alle ]] || \
+       [ "$dut" = 0000 ] || [ "$dut" = 1111 ]; then
+        echo "Aufruf: bench knoten <adresse|alle> [durchlaeufe]" >&2
+        echo "  z.B.  bench knoten 1110 5" >&2
+        return 1
+    fi
+
+    export PATH="$HOME/.pico-sdk/cmake/v4.3.4/bin:$HOME/.pico-sdk/ninja/v1.13.2:$PATH"
+    export PICO_SDK_PATH="${PICO_SDK_PATH:-$HOME/.pico-sdk/sdk/2.3.0}"
+
+    echo "Baue Knotentest fuer $dut ..."
+    cmake -S "$ROOT" -B "$ROOT/build" -DCUBE_NODETEST="$dut" \
+          -DCUBE_WORKLOAD=OFF >/dev/null 2>&1 || return 1
+    cmake --build "$ROOT/build" -j8 >/dev/null 2>&1 || return 1
+
+    if [ -n "${KEIN_FLASH:-}" ]; then
+        echo "KEIN_FLASH gesetzt: Boards muessen die passende Firmware schon haben."
+    else
+    echo "Flashe alle 16 Boards ..."
+    local a ser uf2 fail=""
+    while read -r a ser; do
+        [ -n "$a" ] || continue
+        case "$a" in
+            0000) uf2="$ROOT/build/source/cube_source.uf2" ;;
+            1111) uf2="$ROOT/build/sink/cube_sink.uf2" ;;
+            *)    uf2="$ROOT/build/transit/cube_transit_$a.uf2" ;;
+        esac
+        flash_one "$ser" "$uf2" || fail="$fail $a"
+        sleep 1
+    done < "$MAP"
+    if [ -n "$fail" ]; then
+        echo "Flashen fehlgeschlagen:$fail -- Abbruch." >&2
+        echo "Alle anderen sind geflasht. Fehlende Boards von Hand flashen" >&2
+        echo "(BOOTSEL + UF2 kopieren), dann mit KEIN_FLASH=1 neu starten." >&2
+        return 1
+    fi
+    fi
+
+    # Warten, bis alle wieder am USB sind.
+    local n w
+    for w in $(seq 1 30); do
+        n=0
+        while read -r a ser; do
+            [ -n "$(geraet "$ser")" ] && n=$((n + 1))
+        done < "$MAP"
+        [ "$n" -eq 16 ] && break
+        sleep 1
+    done
+
+    # Slots je Durchlauf: je Pruefling (Eingaenge einzeln + alle) x 6.
+    local x k slots=0 von=1 bis=14
+    if [ "$dut" != alle ]; then von=$((2#$dut)); bis=$von; fi
+    for x in $(seq "$von" "$bis"); do
+        k=0
+        for b in 0 1 2 3; do k=$(( k + ((x >> b) & 1) )); done
+        [ "$k" -gt 1 ] && k=$((k + 1))
+        slots=$(( slots + k * 6 ))
+    done
+
+    PFADE="$slots"
+    TITEL="Knotentest $dut"
+    RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
+    cmd_lauf "$runden" "$ROOT/messungen/knoten-$dut-$(date +%Y%m%d-%H%M%S)"
+}
+
+# Lastbetrieb: gleiche Aufzeichnung, anderer Slotplan.
+cmd_last() {
+    local stufen strat
+    stufen="$(sed -n 's/^#define WL_LEVELS[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
+              "$ROOT/common/workload.h")"
+    strat="$(sed -n 's/^#define WL_STRATEGIES[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
+              "$ROOT/common/workload.h")"
+    PFADE=$(( stufen * strat ))
+    RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
+    TITEL="Lastbetrieb"
+    echo "Lastbetrieb -- die Boards muessen mit -DCUBE_WORKLOAD=ON gebaut sein."
+    cmd_lauf "${1:-5}" "${2:-$ROOT/messungen/last-$(date +%Y%m%d-%H%M%S)}"
+}
+
+# Welcher Pfad steckt in welchem Slot?
+cmd_plan() {
+    python3 - "$ROOT" "${1:-0}" "${2:-151}" <<'PY'
+import sys, importlib.util
+root, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+spec = importlib.util.spec_from_file_location(
+    "b", root + "/tools/bench_auswertung.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+for i in range(a, min(b + 1, len(m.PATHS))):
+    p = m.PATHS[i]
+    print(f"{i:>4}  {m.weg(p):<26} hops={p['hops']} "
+          f"sender={m.adr(p['start'])} ziel={m.adr(p['target'])}")
+PY
+}
+
+case "${1:-lauf}" in
+    lauf)      shift; cmd_lauf "$@" ;;
+    last)      shift; cmd_last "$@" ;;
+    knoten)    shift; cmd_knoten "$@" ;;
+    auswerten) shift; cmd_auswerten "$@" ;;
+    plan)      shift; cmd_plan "$@" ;;
+    *) echo "Aufruf: bench {lauf [durchl.] [verz] | last [durchl.] [verz] | knoten <adr|alle> [durchl.] | auswerten <verz> | plan [von] [bis]}" >&2 ;;
+esac

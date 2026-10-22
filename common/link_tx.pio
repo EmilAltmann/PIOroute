@@ -1,0 +1,82 @@
+.program link_tx
+.side_set 2 opt
+
+; ============================================================
+; Universeller Link-Sender -- EIN Programm fuer beliebig viele
+; Sende-State-Machines und jede Paketlaenge.
+;
+; Alles Linkspezifische kommt aus der Pin-BASIS der jeweiligen SM,
+; nie aus einer Konstante im Instruktionswort:
+;
+;   OUT-Basis    eigenes DATA    Ausgang
+;   Side-Set 0   eigenes STROBE  Ausgang
+;   Side-Set 1   eigenes SELECT  Ausgang
+;   IN-Basis     eigenes READY   Eingang  (wait ... pin 0)
+;
+; Die Bitanzahl kommt je Paket aus der FIFO, ist also ebenfalls
+; keine Konstante. Im Wuerfel sind es immer 32 Bit (packet.h);
+; benutzt wird das Programm von den vier Sende-SMs der Quelle.
+;
+; TX-FIFO je Paket:
+;   Wort 1:  Anzahl Bits minus 1
+;   Wort 2:  Daten, LSB first
+;
+; ------------------------------------------------------------
+; Handshake
+; ------------------------------------------------------------
+;
+; SELECT steht das ganze Paket ueber an und rahmt es. Der
+; Empfaenger darf es pollen, waehrend er auf seinen
+; Arbitrierungs-Token wartet.
+;
+; STROBE wird gesetzt und GEHALTEN, bis der Empfaenger durch
+; Senken von READY quittiert. Ein Strobe fester Breite waere hier
+; falsch: er faellt auf einer Uhr statt auf die Quittung, und der
+; Empfaenger koennte READY senken und wieder heben, ohne dass der
+; Sender den Low-Zustand je abgetastet haette. Beide warteten dann
+; auf eine Flanke, die vorbei ist.
+;
+; So herum wartet jede Seite auf eine Flanke der anderen, und die
+; Pulsbreite regelt sich von selbst -- unabhaengig vom Takt.
+; ============================================================
+
+.wrap_target
+tx_start:
+    ; SELECT unten: kein Paket unterwegs. PULL wartet hier auf den
+    ; naechsten Auftrag der CPU.
+    pull block            side 0
+
+    ; Erst starten, wenn der Empfaenger wieder aufnahmebereit ist.
+    ;
+    ; Eine Luecke fester Breite reicht hier NICHT. Ein Empfaenger,
+    ; der das Paket erst puffert und danach weiterreicht, ist nach
+    ; dem letzten Bit lange beschaeftigt. Eine getaktete Luecke
+    ; waere dann laengst vorbei, wenn er zurueckkommt -- er warte
+    ; auf eine fallende Flanke, die erst nach dem naechsten Paket
+    ; kaeme, und das startet nie. Klassischer Deadlock.
+    ;
+    ; READY oben heisst "ich stehe wieder am Warteposten". Erst
+    ; dann wird SELECT gesetzt, und die Paketgrenze ist damit
+    ; quittiert statt getaktet.
+
+    ; Bitanzahl nach X, zugleich SELECT setzen -- das Paket
+    ; beginnt. OUT statt MOV ist zwingend: es leert den OSR,
+    ; sodass Autopull das Datenwort nachlaedt. Ein PULL waere bei
+    ; aktivem Autopull auf vollem OSR ein No-op.
+    out x, 32             side 2
+
+tx_bit:
+    ; Warten, bis der Empfaenger dieses Bit annehmen kann.
+    wait 1 pin 0          side 2
+
+    out pins, 1           side 2
+
+    ; STROBE setzen und halten, bis quittiert wird.
+    nop                   side 3
+    wait 0 pin 0          side 3
+    nop                   side 2
+
+    jmp x-- tx_bit        side 2
+
+    ; .wrap zurueck auf tx_start senkt SELECT wieder.
+.wrap

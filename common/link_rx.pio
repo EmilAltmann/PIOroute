@@ -1,0 +1,87 @@
+.program link_rx
+.side_set 1 opt
+
+; ============================================================
+; Universeller Link-Empfaenger -- EIN Programm fuer beliebig viele
+; Empfangs-State-Machines und jede Paketlaenge.
+;
+; Alles Linkspezifische kommt aus der Pin-BASIS der jeweiligen SM:
+;
+;   IN-Basis + 0   eigenes DATA     Eingang
+;   IN-Basis + 1   eigenes STROBE   Eingang
+;   IN-Basis + 2   eigenes SELECT   Eingang
+;   Side-Set  0    eigenes READY    Ausgang
+;
+; Die Bitanzahl kommt einmalig beim Start aus der TX-FIFO und
+; bleibt in Y stehen. Im Wuerfel fuehrt jeder Link 32 Bit; die
+; Senke laedt deshalb fuer alle vier Eingaenge denselben Wert.
+;
+; ------------------------------------------------------------
+; Warum auf SELECT gewartet wird
+; ------------------------------------------------------------
+;
+; Ein Sender teilt DATA und STROBE unter Umstaenden ueber alle
+; seine Ausgaenge. Die Strobes erreichen dann ALLE seine
+; Nachfolger, auch wenn das Paket nur fuer einen bestimmt ist.
+; SELECT ist die einzige Leitung, die diesen Empfaenger meint --
+; ohne diese Pruefung wuerde er fremden Verkehr mitschneiden.
+;
+; ------------------------------------------------------------
+; READY ist eine Zusage, kein Lebenszeichen
+; ------------------------------------------------------------
+;
+; READY liegt unten, bis dieser Empfaenger SELECT gesehen hat und
+; in der Empfangsschleife steht. Erst dann darf der Sender los --
+; er prueft READY naemlich nur einmal vor dem Paket.
+;
+; Frueher lag READY schon oben, waehrend auf die FALLENDE
+; SELECT-Flanke gewartet wurde. Das kostete zuverlaessig genau ein
+; Paket, sobald die CPU einmal laenger nicht drainierte: Die SM
+; blockierte am PUSH, der Sender wartete brav -- und in dem
+; Moment, in dem die SM weiterlief und READY hochzog, schickte der
+; Sender los, waehrend sie noch auf eine Flanke wartete, die es
+; nicht mehr gab. Sichtbar wurde das als exakt eine Luecke pro
+; Debug-Ausgabe.
+;
+; ------------------------------------------------------------
+; Warum die Flankenerkennung entfallen kann
+; ------------------------------------------------------------
+;
+; Die Flanke war nur noetig, solange READY "irgendwo im Leerlauf"
+; bedeutete: Der Sender konnte jederzeit anfangen, also musste die
+; Paketgrenze aus dem SELECT-Verlauf rekonstruiert werden.
+;
+; Jetzt genuegt der Pegel. Sieht dieser Empfaenger noch das alte
+; SELECT des gerade beendeten Pakets, legt er sich eben etwas zu
+; frueh fest -- er wartet dann auf ein Strobe, das erst kommt,
+; wenn der Sender das naechste Paket wirklich beginnt. Zu frueh
+; bereit zu sein ist harmlos; zu spaet bereit zu sein kostet ein
+; Paket.
+; ============================================================
+
+; Einmalig: Bitanzahl minus 1 aus der TX-FIFO nach Y.
+    pull block            side 0
+    mov y, osr            side 0
+
+.wrap_target
+public rx_start:
+    wait 1 pin 2          side 0
+
+    ; SELECT gesehen -- ab hier sind wir festgelegt, READY hoch.
+    mov x, y              side 1
+
+rx_bit:
+    ; READY hoch und auf das Strobe des Senders warten.
+    wait 1 pin 1          side 1
+
+    ; Bit uebernehmen und READY zugleich zuruecknehmen -- das ist
+    ; die Quittung, auf die der Sender wartet.
+    in pins, 1            side 0
+
+    ; Der Sender senkt STROBE erst daraufhin.
+    wait 0 pin 1          side 0
+
+    jmp x-- rx_bit        side 0
+
+    push block            side 0
+.wrap

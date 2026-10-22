@@ -1,0 +1,149 @@
+#!/bin/bash
+# ============================================================
+# Werkzeug fuer den Wuerfel: auflisten, lesen, flashen
+# ============================================================
+#
+# Jedes Board traegt zwei unabhaengige Kennzeichen:
+#
+#   Produktstring   aus der Firmware, z.B. Cube_Transit_1010
+#                   -> sagt, WELCHE Firmware drauf ist
+#   Seriennummer    aus der Flash-ID des Chips, unveraenderlich
+#                   -> sagt, WELCHES Board es physisch ist
+#
+# Geflasht wird ausschliesslich ueber die Seriennummer, und nur
+# nachdem der Produktstring zur Zieladresse passt. Damit kann kein
+# Board versehentlich die Firmware eines anderen bekommen.
+#
+# Ist irgendwo die falsche Firmware drauf, greift die Sicherung
+# absichtlich -- dann braucht es "flash <adresse> <seriennummer>",
+# also eine bewusste Entscheidung.
+# ============================================================
+
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD="$ROOT/build"
+MAP="$ROOT/tools/boards.map"
+PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
+
+# Adresse -> UF2
+uf2_for() {
+    case "$1" in
+        0000) echo "$BUILD/source/cube_source.uf2" ;;
+        1111) echo "$BUILD/sink/cube_sink.uf2" ;;
+        *)    echo "$BUILD/transit/cube_transit_$1.uf2" ;;
+    esac
+}
+
+# Alle angeschlossenen Wuerfel-Boards: adresse seriennummer tty
+inventory() {
+    local link name addr ser
+    for link in /dev/serial/by-id/usb-Raspberry_Pi_Cube_*; do
+        [ -e "$link" ] || continue
+        name="$(basename "$link")"
+        case "$name" in
+            *Source_0000_*) addr=0000 ;;
+            *Sink_1111_*)   addr=1111 ;;
+            *Transit_*)     addr="$(echo "$name" | sed -n 's/.*Transit_\([01]\{4\}\)_.*/\1/p')" ;;
+            *) continue ;;
+        esac
+        ser="$(echo "$name" | sed -n 's/.*_\([0-9A-F]\{16\}\)-if00/\1/p')"
+        [ -n "$addr" ] && [ -n "$ser" ] && \
+            echo "$addr $ser $(readlink -f "$link")"
+    done | sort
+}
+
+cmd_list() {
+    local addr ser tty known n=0
+    printf "%-8s %-18s %-14s %s\n" ADRESSE SERIENNUMMER GERAET HINWEIS
+    while read -r addr ser tty; do
+        n=$((n + 1))
+        known="$(grep " $ser\$" "$MAP" 2>/dev/null | cut -d' ' -f1)"
+        note="-"
+        if [ -z "$known" ]; then
+            note="neu, wird vermerkt"
+            echo "$addr $ser" >> "$MAP"
+        elif [ "$known" != "$addr" ]; then
+            note="!! meldete frueher $known"
+        fi
+        printf "%-8s %-18s %-14s %s\n" "$addr" "$ser" "$tty" "$note"
+    done < <(inventory)
+    echo
+    echo "$n Board(s) angeschlossen, 16 gehoeren zum Wuerfel."
+}
+
+cmd_read() {
+    local want="$1" secs="${2:-8}" addr ser tty
+    while read -r addr ser tty; do
+        if [ "$addr" = "$want" ]; then
+            stty -F "$tty" raw -echo 115200 2>/dev/null
+            timeout "$secs" cat "$tty"
+            return 0
+        fi
+    done < <(inventory)
+    echo "Knoten $want haengt nicht an USB." >&2
+    return 1
+}
+
+cmd_flash() {
+    local want="$1" forced="${2:-}" uf2 addr ser tty found=""
+    uf2="$(uf2_for "$want")"
+    [ -f "$uf2" ] || { echo "Kein Image: $uf2" >&2; return 1; }
+
+    if [ -n "$forced" ]; then
+        # Bewusste Korrektur: Seriennummer schlaegt Produktstring.
+        found="$forced"
+        echo "ACHTUNG: erzwungen auf Seriennummer $forced"
+    else
+        while read -r addr ser tty; do
+            [ "$addr" = "$want" ] && found="$ser"
+        done < <(inventory)
+        if [ -z "$found" ]; then
+            echo "Kein Board meldet sich als $want." >&2
+            echo "Traegt es die falsche Firmware, bewusst erzwingen:" >&2
+            echo "  $0 flash $want <seriennummer>" >&2
+            return 1
+        fi
+    fi
+
+    echo "flashe $want  ->  Seriennummer $found"
+
+    # picotool schickt das Board nur in den BOOTSEL-Modus; geschrieben
+    # wird per Kopie aufs Laufwerk. Ein abgebrochenes "picotool load"
+    # hinterliess bei 0011 und 0100 ein halbes Image, mit dem die
+    # Boards nicht mehr bis zum USB kamen.
+    if lsblk -rno LABEL 2>/dev/null | grep -qx RPI-RP2; then
+        echo "Schon ein Board im BOOTSEL-Modus -- Zuordnung unklar." >&2
+        return 1
+    fi
+    # Der Neustart greift nicht immer beim ersten Mal (0010).
+    local dev="" mnt="" w v
+    for v in 1 2; do
+        "$PICOTOOL" reboot -u -f --ser "$found" >/dev/null 2>&1
+        for w in $(seq 1 30); do
+            dev="$(lsblk -rno NAME,LABEL | awk '$2=="RPI-RP2"{print "/dev/"$1; exit}')"
+            [ -n "$dev" ] && break 2
+            sleep 0.5
+        done
+    done
+    [ -n "$dev" ] || { echo "FEHLGESCHLAGEN: kein BOOTSEL-Laufwerk" >&2; return 1; }
+    mnt="$(findmnt -rn -o TARGET -S "$dev")"
+    [ -n "$mnt" ] || { udisksctl mount -b "$dev" >/dev/null 2>&1; mnt="$(findmnt -rn -o TARGET -S "$dev")"; }
+    cp "$uf2" "$mnt/" && sync && echo "fertig" || { echo "FEHLGESCHLAGEN" >&2; return 1; }
+}
+
+cmd_reset() {
+    local tty
+    tty="$(inventory | awk '$1=="0000"{print $3}')"
+    [ -n "$tty" ] || { echo "Quelle haengt nicht an USB." >&2; return 1; }
+    stty -F "$tty" raw -echo 115200 2>/dev/null
+    printf 'r' > "$tty"
+    echo "Wuerfel-Reset ausgeloest (Slot 0 beginnt nach 8 s)."
+}
+
+case "${1:-list}" in
+    list)  cmd_list ;;
+    read)  shift; cmd_read "$@" ;;
+    flash) shift; cmd_flash "$@" ;;
+    reset) cmd_reset ;;
+    *) echo "Aufruf: cube {list | read <adr> [sek] | flash <adr> [ser] | reset}" >&2 ;;
+esac
