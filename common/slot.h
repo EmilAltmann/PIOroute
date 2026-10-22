@@ -61,15 +61,15 @@
  */
 
 #ifndef SLOT_MS
-#define SLOT_MS        2000u
+#define SLOT_MS        2000u          /**< Laenge eines Slots in ms */
 #endif
 
 #ifndef SLOT_START_MS
-#define SLOT_START_MS   100u
+#define SLOT_START_MS   100u          /**< Neuaufsetzen am Slotanfang in ms */
 #endif
 
 #ifndef SLOT_GUARD_MS
-#define SLOT_GUARD_MS   400u
+#define SLOT_GUARD_MS   400u          /**< Ruhe am Slotende in ms */
 #endif
 
 /*
@@ -82,10 +82,10 @@
  * Slots.
  */
 #ifndef SLOT_EPOCH_MS
-#define SLOT_EPOCH_MS  8000u
+#define SLOT_EPOCH_MS  8000u          /**< Vorlauf nach dem Reset bis Slot 0 in ms */
 #endif
 
-#define SLOT_SEND_MS   (SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS)
+#define SLOT_SEND_MS   (SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS)  /**< Sendefenster je Slot in ms */
 
 /* ------------------------------------------------------------ */
 /* Wo stehen wir?                                                */

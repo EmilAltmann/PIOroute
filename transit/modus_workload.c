@@ -40,18 +40,18 @@
  * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
  */
 typedef struct {
-    uint16_t slot;
-    uint16_t pass;
-    uint32_t rx;
-    uint32_t gaps;
-    int32_t  first;
-    uint32_t answered;
-    uint32_t dropped;
-    uint32_t open;
-    uint32_t wait_sum;
-    uint32_t wait_max;
-    uint32_t queue_max;
-    uint32_t stray;
+    uint16_t slot;                /**< Slot im Durchlauf */
+    uint16_t pass;                /**< Durchlauf seit dem Reset */
+    uint32_t rx;                  /**< zugestellte bzw. empfangene Pakete */
+    uint32_t gaps;                /**< Folgeluecken */
+    int32_t  first;               /**< erste gesehene Nummer, -1 = keine */
+    uint32_t answered;            /**< beantwortete Anfragen */
+    uint32_t dropped;             /**< verworfene Anfragen (Warteschlange voll) */
+    uint32_t open;                /**< bei Slotende unbeantwortete Anfragen */
+    uint32_t wait_sum;            /**< Summe der Wartezeiten in us */
+    uint32_t wait_max;            /**< laengste Wartezeit in us */
+    uint32_t queue_max;           /**< laengste Warteschlange */
+    uint32_t stray;               /**< fremd zugestellte Pakete */
     uint32_t stray_req;     /**< Bitmaske: fremde Ziele */
     int32_t  first_err;     /**< us ab Slotbeginn, -1 = keiner */
     /**
@@ -63,12 +63,12 @@ typedef struct {
      * einen, der nie kommt.
      */
     uint32_t word;
-    uint32_t pc_err;
-    uint32_t pc_end;
+    uint32_t pc_err;              /**< Programmzaehler beim ersten Fehler (knoten_pcs()) */
+    uint32_t pc_end;              /**< Programmzaehler am Slotende (knoten_pcs()) */
 } bericht_t;
 
-static bericht_t         bericht;
-static volatile uint32_t bericht_nr;
+static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
+static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
 
 /**
  * @brief Kern 1: Slotberichte ausgeben.
@@ -76,14 +76,14 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
-    bool     version = false;
+    uint32_t berichte = 0;
     char hier[8];
 
     addr_str(NODE_ADDRESS, hier);
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_einmal(&version, hier);
+            version_melden(&berichte, hier);
 
             const bericht_t b = bericht;
 

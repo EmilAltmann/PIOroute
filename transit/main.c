@@ -16,6 +16,11 @@
  * CMakeLists.txt).
  */
 
+/**
+ * @brief Einstieg der Transitknoten: Konsole, Hardware, dann der Testmodus.
+ *
+ * @return Kehrt nie zurueck (modus_lauf() laeuft endlos).
+ */
 int main(void)
 {
     stdio_init_all();

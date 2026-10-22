@@ -18,7 +18,7 @@
  * Schnittstelle mit der Hardware.
  */
 
-#define SENKE_PIO pio0
+#define SENKE_PIO pio0                /**< PIO-Block der Empfangs-SMs */
 
 /**
  * @brief Empfangs-SMs laden und starten.

@@ -11,6 +11,8 @@ PROJECT_BRIEF          = "Gerichteter 4D-Hyperwuerfel aus 16 RP2040, Vermittlung
 OUTPUT_DIRECTORY       = build/doku
 OUTPUT_LANGUAGE        = German
 
+# DOKUMENTATION.md bleibt draussen: Ihr Inhaltsverzeichnis nutzt
+# Sprungmarken in GitHub-Schreibweise, die Doxygen 1.9 nicht kennt.
 INPUT                  = README.md common source transit sink
 FILE_PATTERNS          = *.c *.h *.md
 RECURSIVE              = NO

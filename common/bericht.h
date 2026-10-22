@@ -83,33 +83,39 @@ static inline void konsole_warten(uint32_t max_ms)
 }
 
 #ifndef CUBE_COMMIT
-#define CUBE_COMMIT "unbekannt"
+#define CUBE_COMMIT "unbekannt"       /**< Commit, aus dem gebaut wurde (setzt CMake) */
 #endif
 #ifndef CUBE_BUILD_INFO
-#define CUBE_BUILD_INFO ""
+#define CUBE_BUILD_INFO ""            /**< Testmodus-Optionen des Builds (setzt CMake) */
 #endif
 
+/** Die Versionszeile kommt mit dem ersten und dann jedem so-vielten Bericht. */
+#define VERSION_ALLE_BERICHTE 32u
+
 /**
- * @brief Kern 1: Versionszeile ausgeben, einmal je Start bzw. Reset.
+ * @brief Kern 1: Versionszeile ausgeben, regelmaessig zwischen den Berichten.
  *
- * Gerufen vor jedem Slotbericht; geschrieben wird nur beim ersten
- * Aufruf, solange *gedruckt false ist. So steht die Zeile hinter dem
+ * Gerufen vor jedem Slotbericht. Geschrieben wird beim ersten Bericht
+ * nach dem Start bzw. Reset und danach bei jedem
+ * ::VERSION_ALLE_BERICHTE-ten. Die erste Zeile steht damit hinter dem
  * Reset im Protokoll -- eine Startmeldung wuerde tools/bench mit dem
- * Vorlauf verwerfen. Die Quelle, die beim Wuerfel-Reset nicht neu
- * startet, setzt *gedruckt nach jedem Reset zurueck.
+ * Vorlauf verwerfen --, und die Wiederholung ersetzt eine Zeile, die
+ * beim Neuverbinden eines USB-Anschlusses verloren ging. Die Quelle, die
+ * beim Wuerfel-Reset nicht neu startet, setzt *zaehler nach jedem Reset
+ * auf 0.
  *
  * Format: "VERSION knoten=0110 commit=1ea0af9 modus=workload ..."
  *
- * @param gedruckt Merker des Aufrufers.
- * @param knoten   Adresse dieses Boards als Text.
+ * @param zaehler Berichtszaehler des Aufrufers.
+ * @param knoten  Adresse dieses Boards als Text.
  */
-static inline void version_einmal(bool *gedruckt, const char *knoten)
+static inline void version_melden(uint32_t *zaehler, const char *knoten)
 {
-    if (!*gedruckt) {
+    if (*zaehler % VERSION_ALLE_BERICHTE == 0u) {
         printf("VERSION knoten=%s commit=%s %s\n",
                knoten, CUBE_COMMIT, CUBE_BUILD_INFO);
-        *gedruckt = true;
     }
+    (*zaehler)++;
 }
 
 #endif /* BERICHT_H */

@@ -61,7 +61,7 @@
  * langsamen Sender unterscheiden.
  */
 
-/* Anzahl Pfade; bench_count() prueft das beim Start nach. */
+/** Anzahl Pfade; bench_count() prueft das beim Start nach. */
 #define BENCH_PATHS 152u
 
 /* ------------------------------------------------------------ */

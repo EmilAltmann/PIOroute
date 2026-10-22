@@ -19,7 +19,7 @@
  */
 
 #ifndef NODE_ADDRESS
-#define NODE_ADDRESS 0x3    /* 0011: Eingaenge D0,D1 -- Ausgaenge D2,D3 */
+#define NODE_ADDRESS 0x3              /**< Adresse dieses Knotens (setzt CMake je Image) */
 #endif
 
 enum {

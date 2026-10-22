@@ -63,14 +63,15 @@
 /* ------------------------------------------------------------ */
 
 /* Angebotene Last in Anfragen je Sekunde; 0 = so schnell es geht. */
-#define WL_LEVELS 12u
+#define WL_LEVELS 12u                 /**< Anzahl der Laststufen */
 
+/** Angebotene Last je Stufe in Anfragen/s; 0 = so schnell es geht */
 static const uint32_t wl_rate[WL_LEVELS] = {
      10000u,  20000u,  40000u,  60000u,  80000u, 100000u,
     120000u, 140000u, 160000u, 200000u, 250000u,       0u
 };
 
-/*
+/**
  * Routingstrategien.
  *
  *   0  e-cube (Dimension-Order): Bits aufsteigend setzen. Der
@@ -83,7 +84,7 @@ static const uint32_t wl_rate[WL_LEVELS] = {
  */
 #define WL_STRATEGIES 2u
 
-#define WL_SLOTS (WL_LEVELS * WL_STRATEGIES)
+#define WL_SLOTS (WL_LEVELS * WL_STRATEGIES)  /**< Slots je Durchlauf */
 
 /*
  * Stufen und Strategien verschraenkt, nicht hintereinander: Liefe
@@ -104,14 +105,14 @@ static const uint32_t wl_rate[WL_LEVELS] = {
  * einzigen Grund, etwas zu empfangen.
  */
 #ifndef WL_TARGET_MASK
-#define WL_TARGET_MASK 0x7FFEu
+#define WL_TARGET_MASK 0x7FFEu        /**< Ziele der Anfragen als Bitmaske (setzt CMake) */
 #endif
 #ifndef WL_ECUBE_ONLY
-#define WL_ECUBE_ONLY 0
+#define WL_ECUBE_ONLY 0               /**< 1: alle Slots e-cube (setzt CMake) */
 #endif
 /* Gegenstueck: beide Slots einer Stufe fahren die ausgeglichene Tabelle. */
 #ifndef WL_BALANCED_ONLY
-#define WL_BALANCED_ONLY 0
+#define WL_BALANCED_ONLY 0            /**< 1: alle Slots ausgeglichen (setzt CMake) */
 #endif
 
 /**
@@ -147,10 +148,10 @@ static inline uint wl_strategy(uint slot)
  * Senke streng pruefbar.
  */
 #ifndef WL_DELAY_MAX_US
-#define WL_DELAY_MAX_US 100u
+#define WL_DELAY_MAX_US 100u          /**< laengste Bearbeitungszeit je Anfrage in us */
 #endif
 
-/* Plaetze fuer offene Anfragen je Knoten. Zweierpotenz. */
+/** Plaetze fuer offene Anfragen je Knoten. Zweierpotenz. */
 #define WL_QUEUE 256u
 
 /* ------------------------------------------------------------ */
@@ -172,6 +173,7 @@ static inline uint wl_strategy(uint slot)
  * Das Format ist bewusst zeilenweise: Die Auswertung liest die
  * Tabelle aus dieser Datei, statt eine Kopie zu pflegen.
  */
+/** Ausgeglichene Routen der Anfragen: Dimensionsfolge je Ziel */
 static const uint8_t wl_bal_req[16][4] = {   /* WL_TABELLE_ANFRAGE */
     { 0, 0, 0, 0 },   /* 0000 */
     { 0, 0, 0, 0 },   /* 0001 */
@@ -191,6 +193,7 @@ static const uint8_t wl_bal_req[16][4] = {   /* WL_TABELLE_ANFRAGE */
     { 0, 0, 0, 0 },   /* 1111 */
 };
 
+/** Ausgeglichene Routen der Antworten: Dimensionsfolge je Knoten */
 static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABELLE_ANTWORT */
     { 0, 0, 0, 0 },   /* 0000 */
     { 2, 1, 3, 0 },   /* 0001 */
@@ -228,7 +231,7 @@ static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABELLE_ANTWORT */
  * haengt er an der Position im Aufbau.
  */
 #ifndef WL_ROT
-#define WL_ROT 0u
+#define WL_ROT 0u                     /**< Rotation der Dimensionen, 0..3 (setzt CMake) */
 #endif
 
 /**
@@ -451,8 +454,8 @@ static inline uint wl_below(uint32_t r, uint n)
  * Adresse Unsinn, ist der Rahmen selbst verrutscht. Vorher trugen
  * alle Anfragen dieselbe 0, und beides sah gleich aus.
  */
-#define WL_SEQ_MASK   0x7ffffu
-#define WL_KIND_REQ   (1u << 19)
+#define WL_SEQ_MASK   0x7ffffu        /**< Maske der laufenden Nummer, 19 Bit */
+#define WL_KIND_REQ   (1u << 19)      /**< Art-Bit: 1 = Anfrage, 0 = Antwort */
 
 /**
  * @brief Nutzlast einer Anfrage.

@@ -52,13 +52,13 @@
  * waere nur Mikrosekunden lang. So haelt sie ihn kontrolliert und
  * setzt ihren eigenen Zustand danach in Software zurueck.
  */
-#define RESET_PULSE_MS   20u
+#define RESET_PULSE_MS   20u          /**< Laenge des RUN-Impulses in ms */
 
-static uint quelle_offset;
+static uint quelle_offset;            /**< Ladeadresse des Programms link_tx */
 
 volatile bool quelle_reset_angefordert;
 
-/*
+/**
  * Zaehlt die Resets. Kern 1 setzt daraufhin eine Marke ins
  * Protokoll -- und die braucht die Auswertung zwingend: Vor dem
  * Reset laufen die Uhren der Boards NICHT synchron, weil jedes

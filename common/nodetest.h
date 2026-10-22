@@ -69,17 +69,17 @@
  */
 
 #ifndef NT_DUT
-#define NT_DUT 0u
+#define NT_DUT 0u                     /**< Pruefling (Adresse 1..14), 0 = alle nacheinander (setzt CMake) */
 #endif
 
-#define NT_KIND_LOCAL   0u
-#define NT_KIND_FORWARD 1u
-#define NT_KIND_INJECT  2u
+#define NT_KIND_LOCAL   0u            /**< Strom: lokal beim Pruefling zugestellt */
+#define NT_KIND_FORWARD 1u            /**< Strom: durch den Pruefling zur Senke */
+#define NT_KIND_INJECT  2u            /**< Strom: vom Pruefling eingespeist */
 
-#define NT_SEQ_MASK 0x3ffffu
-#define NT_STREAMS  64u
+#define NT_SEQ_MASK 0x3ffffu          /**< Maske der laufenden Nummer, 18 Bit */
+#define NT_STREAMS  64u               /**< Anzahl moeglicher Stroeme (6 Bit) */
 
-static const uint8_t nt_local_pct[3] = { 0u, 50u, 100u };
+static const uint8_t nt_local_pct[3] = { 0u, 50u, 100u };  /**< Lokalanteile der Slots in Prozent */
 
 /**
  * @brief Konfiguration eines Knotentest-Slots.

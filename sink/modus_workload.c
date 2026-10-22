@@ -29,19 +29,19 @@
  * @brief Slotbericht der Senke, von Kern 0 an Kern 1.
  */
 typedef struct {
-    uint16_t slot;
-    uint16_t pass;
+    uint16_t slot;                /**< Slot im Durchlauf */
+    uint16_t pass;                /**< Durchlauf seit dem Reset */
     uint32_t count[16];                 /**< Antworten je Knoten */
-    uint32_t gaps[16];
-    int32_t  first[16];
+    uint32_t gaps[16];            /**< Folgeluecken je Eintrag */
+    int32_t  first[16];           /**< erste gesehene Nummer je Eintrag, -1 = keine */
     uint32_t input[CUBE_DIMENSIONS];    /**< Ankuenfte je Eingang */
-    uint32_t stray;
-    uint32_t stray_req;
-    int32_t  first_err;
+    uint32_t stray;               /**< fremd zugestellte Pakete */
+    uint32_t stray_req;           /**< Ziele fremd zugestellter Anfragen als Bitmaske */
+    int32_t  first_err;           /**< us ab Slotbeginn bis zum ersten Fehler, -1 = keiner */
 } bericht_t;
 
-static bericht_t         bericht;
-static volatile uint32_t bericht_nr;
+static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
+static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
 
 /**
  * @brief Kern 1: Slotberichte ausgeben.
@@ -49,11 +49,11 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
-    bool     version = false;
+    uint32_t berichte = 0;
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_einmal(&version, "1111");
+            version_melden(&berichte, "1111");
 
             const bericht_t b = bericht;
             uint32_t sum = 0;

@@ -32,16 +32,16 @@
  * @brief Slotbericht der Quelle, von Kern 0 an Kern 1.
  */
 typedef struct {
-    uint16_t slot;
-    uint16_t pass;
-    uint32_t sent;
+    uint16_t slot;                /**< Slot im Durchlauf */
+    uint16_t pass;                /**< Durchlauf seit dem Reset */
+    uint32_t sent;                /**< gesendete Pakete */
     uint32_t full;              /**< wie oft die Sende-FIFO voll war */
     uint32_t late_us;           /**< groesster Rueckstand hinter dem Plan */
     uint32_t target[16];        /**< Anfragen je Ziel */
 } bericht_t;
 
-static bericht_t         bericht;
-static volatile uint32_t bericht_nr;
+static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
+static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
 
 /**
  * @brief Kern 1: Slotberichte ausgeben, Neustartmarken setzen, Konsole lesen.
@@ -49,19 +49,19 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
-    bool     version = false;
+    uint32_t berichte = 0;
     uint32_t resets  = 0;
 
     while (true) {
         if (quelle_resets() != resets) {
             resets = quelle_resets();
-            version = false;
+            berichte = 0;
             printf("=== Lastbetrieb neu gestartet (Reset %lu) ===\n",
                    (unsigned long) resets);
         }
 
         if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_einmal(&version, "0000");
+            version_melden(&berichte, "0000");
 
             const bericht_t b = bericht;
 

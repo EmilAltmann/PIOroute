@@ -19,12 +19,20 @@ C (common/, source/, transit/, sink/)
     Funktionen, die ein Header deklariert, werden dort dokumentiert,
     nicht an der Definition; ``static``-Funktionen an der Definition.
 
+Doxygen (falls installiert)
+    Zusaetzlich laeuft Doxygen mit der Doxyfile des Projekts; jede
+    Warnung gilt als Befund. Doxygen ist strenger: Es verlangt auch
+    Kommentare an Konstanten, dateiweiten Variablen und Struct-Feldern.
+
 Liefert den Rueckgabewert 1, wenn etwas fehlt.
 """
 
 import ast
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -197,6 +205,36 @@ def pruefe_c(datei, deklariert):
     return befunde
 
 
+# Hinweis von Doxygen selbst, keine Luecke im Code: Die deutschen
+# Texte der Oberflaeche sind in Doxygen nicht ganz aktuell.
+DOXYGEN_HINWEISE = ("The selected output language",)
+
+
+def pruefe_doxygen():
+    """Doxygen mit der Doxyfile des Projekts laufen lassen.
+
+    Erzeugt nichts im Projekt: Die Ausgabe landet in einem temporaeren
+    Verzeichnis. HTML bleibt eingeschaltet -- ohne HTML meldet Doxygen
+    1.9.8 faelschlich fehlende Parameterbeschreibungen.
+
+    Returns:
+        Liste der Befunde (Doxygen-Warnungen); leer, wenn alles
+        dokumentiert ist oder Doxygen fehlt.
+    """
+    if not shutil.which("doxygen"):
+        return []
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "warnungen.log"
+        konfig = (ROOT / "Doxyfile").read_text() + (
+            f"\nOUTPUT_DIRECTORY = {tmp}\nWARN_LOGFILE = {log}\n"
+            "GENERATE_XML = NO\nQUIET = YES\n")
+        subprocess.run(["doxygen", "-"], input=konfig, text=True, cwd=ROOT,
+                       capture_output=True)
+        zeilen = log.read_text().splitlines() if log.exists() else []
+    return [f"Doxygen: {z}" for z in zeilen
+            if "warning" in z and not any(h in z for h in DOXYGEN_HINWEISE)]
+
+
 def main():
     """Prueft alle Dateien und gibt die Befunde aus.
 
@@ -211,6 +249,7 @@ def main():
     for d in C_VERZEICHNISSE:
         for datei in sorted((ROOT / d).glob("*.[ch]")):
             befunde += pruefe_c(datei, deklariert)
+    befunde += pruefe_doxygen()
 
     for b in befunde:
         print(b.replace(str(ROOT) + "/", ""))
@@ -218,7 +257,8 @@ def main():
         print(f"\n{len(befunde)} Stelle(n) ohne vollstaendige Dokumentation.")
         return 1
     if ausfuehrlich:
-        print("Alles dokumentiert.")
+        print("Alles dokumentiert" + ("." if shutil.which("doxygen") else
+                                      " (Doxygen nicht installiert, nicht geprueft)."))
     return 0
 
 

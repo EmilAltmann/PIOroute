@@ -39,6 +39,6 @@
  * Wer den Wert aendert, muss alle 16 Boards neu flashen und sollte
  * danach den Einzelpfad-Benchmark und einen Langzeitlauf fahren.
  */
-#define LINK_CLKDIV 1.0f
+#define LINK_CLKDIV 1.0f              /**< Taktteiler aller PIO-State-Machines */
 
 #endif /* LINK_CONFIG_H */

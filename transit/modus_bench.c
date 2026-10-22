@@ -37,12 +37,12 @@
  * @brief Empfangszaehler eines Slots.
  */
 typedef struct {
-    uint32_t rx;
-    uint32_t maxseq;
-    uint32_t gaps;
-    uint32_t lastseq;
-    uint32_t stray;
-    uint32_t stray_mask;
+    uint32_t rx;                  /**< zugestellte bzw. empfangene Pakete */
+    uint32_t maxseq;              /**< groesste gesehene Nummer */
+    uint32_t gaps;                /**< Folgeluecken */
+    uint32_t lastseq;             /**< zuletzt gesehene Nummer */
+    uint32_t stray;               /**< fremd zugestellte Pakete */
+    uint32_t stray_mask;          /**< Kennungen der fremden Pakete als Bitmaske */
     /**
      * Die ERSTE gesehene Sequenznummer. Sie trennt zwei
      * Verlustarten, die in einer blossen Zahl gleich aussehen:
@@ -52,24 +52,24 @@ typedef struct {
      * Synchronisation, nicht der Uebertragung.
      */
     int32_t  firstseq;      /**< -1 = noch nichts gesehen */
-    bool     first;
+    bool     first;               /**< noch kein Paket gesehen? */
 } empfang_t;
 
 /**
  * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
  */
 typedef struct {
-    uint16_t  slot;
-    uint16_t  pass;
+    uint16_t  slot;               /**< Slot im Durchlauf */
+    uint16_t  pass;               /**< Durchlauf seit dem Reset */
     uint8_t   role;         /**< 1 Sender, 2 Empfaenger, 0 Durchgang */
-    empfang_t rx;
-    uint32_t  sent;
-    uint32_t  full;
-    uint32_t  loops;
+    empfang_t rx;                 /**< Empfangszaehler des Slots */
+    uint32_t  sent;               /**< gesendete Pakete */
+    uint32_t  full;               /**< wie oft die Sende- bzw. Einspeise-FIFO voll war */
+    uint32_t  loops;              /**< Durchlaeufe der Sendeschleife */
 } bericht_t;
 
-static bericht_t         bericht;
-static volatile uint32_t bericht_nr;
+static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
+static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
 
 /**
  * @brief Kern 1: Slotberichte ausgeben (BENCHTX, BENCH, BENCHSTRAY).
@@ -77,14 +77,14 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
-    bool     version = false;
+    uint32_t berichte = 0;
     char hier[8];
 
     addr_str(NODE_ADDRESS, hier);
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_einmal(&version, hier);
+            version_melden(&berichte, hier);
 
             const bericht_t b = bericht;
             bench_path_t p;

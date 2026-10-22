@@ -17,8 +17,8 @@
  * der Hardware. SM-Nummer = Dimension des Links.
  */
 
-#define QUELLE_PIO       pio0
-#define PIN_CUBE_RESET   22u
+#define QUELLE_PIO       pio0         /**< PIO-Block der Sende-SMs */
+#define PIN_CUBE_RESET   22u          /**< GPIO der RUN-Leitung (Open Drain) */
 
 /**
  * @brief Sende-SMs laden und starten, RUN-Leitung loslassen.

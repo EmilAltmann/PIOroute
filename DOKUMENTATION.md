@@ -533,8 +533,10 @@ sprechen ueber eine kleine Hardware-Schicht (`quelle.h`, `knoten.h`,
 **Firmware-Kennung.** CMake ermittelt beim Konfigurieren den Commit
 (`git describe --always --dirty`; `-dirty` heisst: mit uncommitteten
 Aenderungen gebaut) und die Testmodus-Optionen. Jede Firmware schreibt
-beides vor ihrem ersten Slotbericht nach jedem Start bzw. Reset als
-Zeile in ihr Protokoll:
+beides vor ihrem ersten Slotbericht nach jedem Start bzw. Reset und
+danach bei jedem 32. Bericht als Zeile in ihr Protokoll (die
+Wiederholung ersetzt Zeilen, die beim Neuverbinden eines
+USB-Anschlusses verloren gehen):
 
 ```
 VERSION knoten=0110 commit=1ea0af9 modus=workload ziele=0x7FFE route=beide rot=0

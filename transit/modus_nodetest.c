@@ -33,23 +33,23 @@
  * @brief Slotbericht des Transitknotens, von Kern 0 an Kern 1.
  */
 typedef struct {
-    uint16_t slot;
-    uint16_t pass;
-    bool     dut;
+    uint16_t slot;                /**< Slot im Durchlauf */
+    uint16_t pass;                /**< Durchlauf seit dem Reset */
+    bool     dut;                 /**< ist dieser Knoten der Pruefling des Slots? */
     uint32_t rx[CUBE_DIMENSIONS];       /**< lokal empfangen je Eingang */
-    uint32_t gaps[CUBE_DIMENSIONS];
-    int32_t  first[CUBE_DIMENSIONS];
+    uint32_t gaps[CUBE_DIMENSIONS];  /**< Folgeluecken je Eintrag */
+    int32_t  first[CUBE_DIMENSIONS];  /**< erste gesehene Nummer je Eintrag, -1 = keine */
     uint32_t inj[CUBE_DIMENSIONS];      /**< eingespeist je Ausgang */
-    uint32_t inj_full;
-    uint32_t stray;
-    int32_t  first_err;
-    uint32_t word;
-    uint32_t pc_err;
-    uint32_t pc_end;
+    uint32_t inj_full;            /**< wie oft die Einspeise-FIFO voll war */
+    uint32_t stray;               /**< fremd zugestellte Pakete */
+    int32_t  first_err;           /**< us ab Slotbeginn bis zum ersten Fehler, -1 = keiner */
+    uint32_t word;                /**< rohes Wort des ersten fremden Pakets */
+    uint32_t pc_err;              /**< Programmzaehler beim ersten Fehler (knoten_pcs()) */
+    uint32_t pc_end;              /**< Programmzaehler am Slotende (knoten_pcs()) */
 } bericht_t;
 
-static bericht_t         bericht;
-static volatile uint32_t bericht_nr;
+static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
+static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
 
 /**
  * @brief Kern 1: Slotberichte ausgeben.
@@ -57,14 +57,14 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
-    bool     version = false;
+    uint32_t berichte = 0;
     char hier[8];
 
     addr_str(NODE_ADDRESS, hier);
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_einmal(&version, hier);
+            version_melden(&berichte, hier);
 
             const bericht_t b = bericht;
             nt_cfg_t c;

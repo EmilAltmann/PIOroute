@@ -22,7 +22,7 @@ Uhr synchronisieren (RUN-Leitung, Slots zu 2 s, kein Steuerkanal):
 Stand der Messungen: Lastbetrieb bis 138 800 Transaktionen/s
 (ausgeglichenes Routing), Langzeitlauf ueber 15 h mit 3,5 Mrd.
 Transaktionen und einer Paketfehlerrate von 2e-9. Einzelheiten in
-[DOKUMENTATION.md](DOKUMENTATION.md).
+<a href="DOKUMENTATION.md">DOKUMENTATION.md</a>.
 
 ## Voraussetzungen
 

@@ -22,7 +22,7 @@
  * schreiben. Die CPU liest reihum.
  */
 
-static uint senke_offset;
+static uint senke_offset;             /**< Ladeadresse des Programms link_rx */
 
 /**
  * @brief Eine Empfangs-SM fuer Dimension d einrichten und starten.

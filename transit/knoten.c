@@ -52,7 +52,7 @@
  *   B.LINK_READY(d) -> A.LINK_READY(d)    beidseitig dieselbe Pinnummer
  */
 
-#define TOKEN_IRQ 0
+#define TOKEN_IRQ 0                   /**< IRQ-Flag, das als Arbitrierungs-Token umlaeuft */
 
 uint input_dim[CUBE_DIMENSIONS];
 uint output_dim[CUBE_DIMENSIONS];
@@ -60,9 +60,9 @@ uint input_count;
 uint output_count;
 
 /* Wo die Programme liegen; braucht das Neuaufsetzen. */
-static uint input_offset;
-static uint relay_offset;
-static uint router_offset;
+static uint input_offset;             /**< Ladeadresse der Eingangsstufe */
+static uint relay_offset;             /**< Ladeadresse des Einspeisers */
+static uint router_offset;            /**< Ladeadresse des Routers */
 
 void knoten_topologie(void)
 {

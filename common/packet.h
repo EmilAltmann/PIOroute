@@ -50,21 +50,21 @@
  * mit drei Ausgaengen nicht in einen PIO-Block.
  */
 
-#define SOURCE_ADDRESS      0x0u
-#define SINK_ADDRESS        0xFu
+#define SOURCE_ADDRESS      0x0u      /**< Adresse der Quelle */
+#define SINK_ADDRESS        0xFu      /**< Adresse der Senke */
 
-#define PACKET_TOTAL_BITS   32
-#define TOKEN_BITS          2
-#define CUBE_DIMENSIONS     4
+#define PACKET_TOTAL_BITS   32        /**< Bit je Paket auf jedem Link */
+#define TOKEN_BITS          2         /**< Bit je Routing-Token */
+#define CUBE_DIMENSIONS     4         /**< Dimensionen des Wuerfels */
 
-/* Alle Links fuehren die volle Paketlaenge. */
+/** Alle Links fuehren die volle Paketlaenge. */
 #define LINK_BITS           PACKET_TOTAL_BITS
 
-/* Was nach allen vier Hops uebrig bleibt. */
+/** Was nach allen vier Hops uebrig bleibt. */
 #define PAYLOAD_BITS \
     (PACKET_TOTAL_BITS - TOKEN_BITS * CUBE_DIMENSIONS)
 
-/*
+/**
  * Was die Eingangsstufe auf den internen Link gibt: das Paket plus
  * die Fuellbits, die der Router hinten wieder anhaengt.
  */
@@ -89,7 +89,7 @@ static inline uint32_t reverse_token(uint32_t token)
         ((token & 0x2u) >> 1);
 }
 
-/*
+/**
  * Zielliste eines Knotens: Index -> Dimension, oder LOCAL_TARGET.
  * Ergibt sich allein aus der Adresse.
  */
@@ -220,8 +220,8 @@ static inline void addr_str(uint addr, char *buf)
  * und STROBE (sonst passte die Bitschleife nicht in den Router);
  * dort sind nur SELECT und READY dimensionsspezifisch.
  */
-#define LINK_PIN_BASE   2
-#define LINK_PIN_STRIDE 4
+#define LINK_PIN_BASE   2             /**< GPIO des ersten Pins von Dimension 0 */
+#define LINK_PIN_STRIDE 4             /**< Pins je Link */
 
 /**
  * @brief GPIO-Nummern eines Links in Dimension d.
@@ -230,8 +230,8 @@ static inline void addr_str(uint addr, char *buf)
  * aufeinanderfolgenden Pins des kanonischen Blocks (siehe oben).
  */
 #define LINK_DATA(d)   (LINK_PIN_BASE + LINK_PIN_STRIDE * (d))
-#define LINK_STROBE(d) (LINK_DATA(d) + 1)
-#define LINK_SELECT(d) (LINK_DATA(d) + 2)
-#define LINK_READY(d)  (LINK_DATA(d) + 3)
+#define LINK_STROBE(d) (LINK_DATA(d) + 1)  /**< STROBE-Pin des Links in Dimension d */
+#define LINK_SELECT(d) (LINK_DATA(d) + 2)  /**< SELECT-Pin des Links in Dimension d */
+#define LINK_READY(d)  (LINK_DATA(d) + 3)  /**< READY-Pin des Links in Dimension d */
 
 #endif /* PACKET_H */
