@@ -1026,6 +1026,16 @@ Beides hat das Programm ohne Messverlust abgefangen.
       Hardware-Schicht je Firmware, gemeinsamer Zeitplan (`slot.h`) und
       Berichtsuebergabe (`bericht.h`). Baut ohne Warnung mit `-Wall
       -Wextra`.
+- [ ] Knotentest, Einzeleingang mit 0 % lokal und Einspeisen: Der
+      Durchsatz springt von Slot zu Slot zwischen zwei stabilen Werten
+      (Werkzeug: ~101 400 oder ~89 700 Pakete/s), unabhaengig von der
+      Firmware-Version (alte und neue Firmware am 2026-10-22 verglichen,
+      ebenso schon in den Laeufen vom 13.10.). Vermutlich rastet die
+      Reihenfolge von Einspeiser und Eingangsstufe im Token-Ring in einer
+      von zwei Phasen ein. Ungeklaert.
+- [ ] `tools/bootsel flash-alle`: Board 0010 verpasst regelmaessig den
+      Wechsel in den BOOTSEL-Modus und muss mit `tools/cube flash 0010`
+      nachgeflasht werden. Flash-Wege der Werkzeuge vereinheitlichen.
 - [ ] Seltene Bitschlupfe auf Router-Kanten in D3 (`0100 -> 1100`,
       `0011 -> 1011`, ~1e-9, nur in Saettigung) eingrenzen, siehe 10.5.
 - [x] Langzeitlauf mit periodischem Reset: `tools/langzeit.py` (8.6).
