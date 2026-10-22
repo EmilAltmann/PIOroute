@@ -26,12 +26,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORTS="$ROOT/tools/ports.map"
-MAP="$ROOT/tools/boards.map"
-PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
 NUKE="$ROOT/tools/flash_nuke.uf2"
-
-port_of()  { awk -v A="$1" '$1==A{print $2}' "$PORTS"; }
-addr_of()  { awk -v P="$1" '$2==P{print $1}' "$PORTS"; }
 
 # BOOTSEL-Geraet an einem Port?
 is_bootsel() {
@@ -51,28 +46,6 @@ block_of() {
     echo "/dev/${b}1"
 }
 
-# Einhaengen braucht nach dem Anmelden einen Moment -- sofort
-# versucht, scheitert es. Deshalb mehrfach.
-mount_of() {
-    local dev="$1" m w
-    for w in $(seq 1 20); do
-        m="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
-        [ -n "$m" ] && { echo "$m"; return 0; }
-        udisksctl mount -b "$dev" >/dev/null 2>&1
-        sleep 0.5
-    done
-    return 1
-}
-
-warte_bootsel() {   # port, sekunden
-    local w
-    for w in $(seq 1 $(( $2 * 2 ))); do
-        is_bootsel "$1" && block_of "$1" >/dev/null && return 0
-        sleep 0.5
-    done
-    return 1
-}
-
 cmd_list() {
     local p a dev
     printf "%-8s %-12s %-10s %s\n" ADRESSE PORT GERAET ZUSTAND
@@ -88,57 +61,24 @@ cmd_list() {
     done < "$PORTS"
 }
 
-# In den BOOTSEL-Modus schicken (falls noch Firmware laeuft).
-nach_bootsel() {
-    local a="$1" p ser v
-    p="$(port_of "$a")"
-    is_bootsel "$p" && return 0
-    ser="$(awk -v A="$a" '$1==A{print $2}' "$MAP")"
-    for v in 1 2; do
-        "$PICOTOOL" reboot -u -f --ser "$ser" >/dev/null 2>&1
-        warte_bootsel "$p" 15 && return 0
-    done
-    return 1
-}
+# Flashen laeuft ueber tools/firmware.py, den einzigen Flash-Weg. Er
+# ordnet BOOTSEL-Laufwerke ueber ports.map zu, flasht die Quelle
+# zuletzt und prueft danach Seriennummer und Produktnamen.
+FIRMWARE="$ROOT/tools/firmware.py"
 
 cmd_flash() {
-    local a="$1" uf2="$2" p dev mnt
-    p="$(port_of "$a")"
-    [ -n "$p" ] || { echo "$a: kein Port bekannt" >&2; return 1; }
-    nach_bootsel "$a" || { echo "$a: kein BOOTSEL an Port $p" >&2; return 1; }
-    dev="$(block_of "$p")"; mnt="$(mount_of "$dev")"
-    [ -n "$mnt" ] || { echo "$a: Laufwerk $dev nicht eingehaengt" >&2; return 1; }
-    cp "$uf2" "$mnt/" && sync
+    # Beliebiges Image: Produktnamen nicht pruefen.
+    python3 "$FIRMWARE" flashen --uf2 "$2" --erzwingen "$1"
 }
 
 cmd_loeschen_alle() {
-    local a p fail=""
     [ -f "$NUKE" ] || { echo "Fehlt: $NUKE" >&2; return 1; }
-    while read -r a p; do
-        printf "%s (Port %s): " "$a" "$p"
-        if ! cmd_flash "$a" "$NUKE"; then echo "FEHLGESCHLAGEN"; fail="$fail $a"; continue; fi
-        # flash_nuke loescht und startet wieder in den BOOTSEL-Modus.
-        sleep 1
-        if warte_bootsel "$p" 20; then echo "geloescht, BOOTSEL"; else echo "nicht zurueck"; fail="$fail $a"; fi
-    done < "$PORTS"
-    echo "fehlgeschlagen:${fail:- keine}"
+    python3 "$FIRMWARE" flashen --uf2 "$NUKE" alle
 }
 
 cmd_flash_alle() {
-    local a p uf2 fail=""
-    while read -r a p; do
-        case "$a" in
-            0000) uf2="$ROOT/build/source/cube_source.uf2" ;;
-            1111) uf2="$ROOT/build/sink/cube_sink.uf2" ;;
-            *)    uf2="$ROOT/build/transit/cube_transit_$a.uf2" ;;
-        esac
-        printf "%s (Port %s): " "$a" "$p"
-        cmd_flash "$a" "$uf2" && echo "geflasht" || { echo "FEHLGESCHLAGEN"; fail="$fail $a"; }
-        sleep 1
-    done < "$PORTS"
-    echo "fehlgeschlagen:${fail:- keine}"
+    python3 "$FIRMWARE" flashen alle
     echo "Pruefung ueber die Flash-Seriennummern:"
-    sleep 5
     "$ROOT/tools/cube" list
 }
 

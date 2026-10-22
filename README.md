@@ -41,13 +41,8 @@ am eigenen Aufbau und sind nicht versioniert; Vorlagen liegen als
 ## Schnellstart
 
 ```bash
-export PATH="$HOME/.pico-sdk/cmake/v4.3.4/bin:$HOME/.pico-sdk/ninja/v1.13.2:$PATH"
-export PICO_SDK_PATH="$HOME/.pico-sdk/sdk/2.3.0"
-
-# Einzelpfad-Benchmark
-cmake -S . -B build -DCUBE_WORKLOAD=OFF -DCUBE_NODETEST=
-cmake --build build -j8
-tools/bootsel flash-alle
+# Einzelpfad-Benchmark: bauen, alle 16 flashen, einen Durchlauf messen
+python3 tools/firmware.py aufspielen
 tools/bench lauf 1
 
 # Lastbetrieb ueber Nacht (baut und flasht selbst)
@@ -65,5 +60,5 @@ Alle Messungen landen unter `messungen/`.
 |---|---|
 | `common/` | Paketformat, Link-Protokoll (PIO), Zeitplan und Testmodi |
 | `source/`, `transit/`, `sink/` | die drei Firmwares |
-| `tools/` | Flashen, Mitschneiden, Auswerten, Langzeittest |
+| `tools/` | Bauen und Flashen (`firmware.py`), Mitschneiden, Auswerten, Langzeittest |
 | `DOKUMENTATION.md` | Aufbau, Protokoll, Annahmen, Grenzen, Ergebnisse, Planung |

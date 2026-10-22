@@ -499,23 +499,22 @@ Einzelpfad-Benchmark (Standard, wenn nichts gesetzt ist).
 > Wechsel des Tests alle relevanten Optionen **ausdruecklich** setzen,
 > z.B. `-DCUBE_NODETEST=` beim Zurueckwechseln zum Lastbetrieb.
 
-Bauen (Umgebung der Pico-VS-Code-Erweiterung):
+Bauen und auf alle 16 Boards bringen geht in einem Schritt
+(`tools/firmware.py`, siehe 8.4). Es setzt immer alle Optionen
+ausdruecklich, die Cache-Falle oben kann also nicht zuschlagen:
 
 ```bash
-export PATH="$HOME/.pico-sdk/cmake/v4.3.4/bin:$HOME/.pico-sdk/ninja/v1.13.2:$PATH"
-export PICO_SDK_PATH="$HOME/.pico-sdk/sdk/2.3.0"
-cmake -S . -B build -DCUBE_NODETEST= -DCUBE_WORKLOAD=ON -DCUBE_WL_TARGETS=0x7FFE \
-      -DCUBE_WL_ECUBE_ONLY=OFF -DCUBE_WL_BALANCED_ONLY=OFF -DCUBE_WL_ROT=0
-cmake --build build -j8
+python3 tools/firmware.py aufspielen                       # Einzelpfad-Benchmark
+python3 tools/firmware.py aufspielen --workload            # Lastbetrieb
+python3 tools/firmware.py aufspielen --workload --ziele 0x1800 --route e-cube
+python3 tools/firmware.py aufspielen --nodetest 1110       # Knotentest
 ```
 
-Images: `build/source/cube_source.uf2`, `build/sink/cube_sink.uf2`,
-`build/transit/cube_transit_XXXX.uf2`.
-
-Auf alle 16 Boards bringen: `tools/bootsel flash-alle` (ueber die
-USB-Ports, prueft danach die Seriennummern). Knotentest und
-Langzeittest bauen und flashen selbst (`tools/bench knoten`,
-`tools/langzeit.py --flashen`).
+Nur bauen: `firmware.py bauen ...`, nur flashen: `firmware.py flashen
+[alle|ADR ...]`. Images: `build/source/cube_source.uf2`,
+`build/sink/cube_sink.uf2`, `build/transit/cube_transit_XXXX.uf2`.
+Knotentest und Langzeittest bauen und flashen selbst
+(`tools/bench knoten`, `tools/langzeit.py --flashen`).
 
 ### 7.2 Einzelpfad-Benchmark (Standard)
 
@@ -639,8 +638,8 @@ selbst.
 | `bench auswerten <verz>`            | erkennt den Modus an den Protokollzeilen und wertet aus |
 | `bench plan [von] [bis]`            | welcher Slot welcher Pfad ist |
 
-Umgebungsvariable `KEIN_FLASH=1` -- bei `knoten` nicht flashen
-(Boards haben die passende Firmware schon).
+Umgebungsvariable `KEIN_FLASH=1` -- bei `knoten` nur bauen, nicht
+flashen (Boards haben die passende Firmware schon).
 
 Ablauf eines Laufs:
 1. Fuer **jedes** Board aus `boards.map` startet ein Leser, gebunden
@@ -652,8 +651,9 @@ Ablauf eines Laufs:
 4. Nach Ablauf: Auswertung. Ablage unter `messungen/<datum>`,
    `messungen/last-<datum>` bzw. `messungen/knoten-<adr>-<datum>`.
 
-`last` setzt voraus, dass die Boards bereits mit
-`-DCUBE_WORKLOAD=ON` gebaut und geflasht sind.
+`lauf` und `last` setzen voraus, dass die Boards die passende
+Firmware tragen (`firmware.py aufspielen` bzw. `aufspielen
+--workload`).
 
 ### 8.2 `tools/cube` -- Boards mit laufender Firmware
 
@@ -661,38 +661,70 @@ Ablauf eines Laufs:
 |----------------------------|---------|
 | `cube list`                | angeschlossene Boards, Abgleich mit `boards.map`, neue werden vermerkt |
 | `cube read <adr> [sek]`    | Konsole eines Knotens mitlesen (Std. 8 s) |
-| `cube flash <adr> [ser]`   | ein Board flashen; mit Seriennummer erzwungen |
+| `cube flash <adr> [ser]`   | ein Board flashen (ueber `firmware.py`); mit Seriennummer erzwungen |
 | `cube reset`               | Wuerfel-Reset ueber die Quelle |
-
-Geflasht wird ueber die Seriennummer und nur, wenn der Produktstring
-zur Zieladresse passt.
 
 ### 8.3 `tools/bootsel` -- Boards im BOOTSEL-Modus
 
 | Aufruf                      | Wirkung |
 |-----------------------------|---------|
 | `bootsel list`              | Zustand je Port aus `ports.map` |
-| `bootsel flash <adr> <uf2>` | ein Board ueber seinen Port flashen |
+| `bootsel flash <adr> <uf2>` | ein Board mit beliebigem Image flashen |
 | `bootsel loeschen-alle`     | alle mit `tools/flash_nuke.uf2` loeschen (GPIOs danach hochohmig) |
 | `bootsel flash-alle`        | alle mit dem aktuellen Build, danach Pruefung per `cube list` |
 
-### 8.4 Sicheres Flashen
+Geflasht wird auch hier ueber `firmware.py`; `bootsel` ist nur noch
+eine bequeme Kurzform.
 
-**`picotool load` wird nicht mehr benutzt.** Ein abgebrochener
+### 8.4 `tools/firmware.py` -- Bauen und sicheres Flashen
+
+Der **einzige** Weg, Firmware zu bauen und auf Boards zu bringen; alle
+anderen Werkzeuge rufen ihn auf.
+
+| Aufruf | Wirkung |
+|---|---|
+| `firmware.py bauen [Optionen]` | bauen, alle CMake-Optionen ausdruecklich gesetzt |
+| `firmware.py flashen [alle\|ADR ...]` | Boards mit dem aktuellen Build flashen |
+| `firmware.py flashen --uf2 DATEI ADR ...` | ein bestimmtes Image, z.B. `tools/flash_nuke.uf2` |
+| `firmware.py flashen --ser SER --erzwingen ADR` | bewusst ein bestimmtes Board, ohne Pruefung des Produktnamens |
+| `firmware.py aufspielen [Optionen]` | bauen und alle 16 flashen |
+
+Optionen: `--workload`, `--nodetest ADR|alle`, `--ziele MASKE`,
+`--route beide|e-cube|ausgeglichen`, `--rot N`.
+
+**`picotool load` wird nicht benutzt.** Ein abgebrochener
 Schreibvorgang hinterliess bei `0011` und `0100` halbe Images, mit
 denen die Boards nicht mehr bis zum USB kamen (Rettung nur per
-flash_nuke von Hand). Stattdessen:
+flash_nuke von Hand). Ablauf je Board:
 
-1. `picotool reboot -u -f --ser <ser>` (bis zu 2 Versuche, `0010`
-   reagiert nicht immer beim ersten Mal).
-2. Warten auf genau **ein** RPI-RP2-Laufwerk (bzw. auf die Partition
-   am bekannten Port), einhaengen per `udisksctl`, mit Wiederholung.
-3. UF2 kopieren. Der Boot-ROM startet erst, wenn alle Bloecke da
+1. Board ueber die Flash-Seriennummer finden; der USB-Produktname muss
+   zur Adresse passen.
+2. In den BOOTSEL-Modus schicken: USB-Konsole kurz auf **1200 Baud**
+   stellen (das Pico SDK startet daraufhin den Boot-ROM). Das trifft
+   genau dieses Board. `picotool reboot -u -f` nur als Rueckfall --
+   es sucht das Board im zweiten Schritt ueber die Boot-ROM-Seriennummer,
+   und die ist bei mehreren Boards gleich.
+3. BOOTSEL-Laufwerk ueber den USB-Port zuordnen (`ports.map`); ohne
+   `ports.map` darf es nur ein BOOTSEL-Geraet geben.
+4. Auf das Laufwerk warten und einhaengen. Das Blockgeraet erscheint
+   erst ~1 s nach dem Moduswechsel, udisks nimmt es noch etwas spaeter
+   an; die Desktop-Oberflaeche haengt es oft selbst ein.
+5. UF2 kopieren. Der Boot-ROM startet erst, wenn alle Bloecke da
    sind; eine abgebrochene Kopie laesst das Board im BOOTSEL-Modus.
-4. Warten, bis das Board mit seiner Seriennummer zurueck ist.
+6. Warten, bis das Board mit Seriennummer und richtigem Produktnamen
+   zurueck ist (nach flash_nuke: wieder im BOOTSEL-Modus).
 
-Es darf immer nur **ein** Board gleichzeitig im BOOTSEL-Modus sein
-(ausser bei `bootsel`, das ueber den Port zuordnet).
+**Die Quelle wird immer zuletzt geflasht.** Nach dem Start setzt sie den
+Wuerfel ueber die RUN-Leitung zurueck -- sobald sie eine Konsole hat,
+spaetestens nach 8 s. Ein Knoten, der in diesem Moment im BOOTSEL-Modus
+steht, startet dabei seine alte Firmware. Das war die Ursache dafuer,
+dass `0010` (drei Boards nach der Quelle an der Reihe) beim
+Sammelflashen regelmaessig scheiterte. Nach der Quelle oeffnet
+`firmware.py` kurz deren Konsole, damit der Reset sofort kommt, und
+wartet, bis alle Knoten wieder da sind. Verlaesst ein Board trotzdem
+den BOOTSEL-Modus vorzeitig, beginnt sein Vorgang von vorn.
+
+Alle 16 Boards zu flashen dauert rund 90 s.
 
 ### 8.5 Zuordnungstabellen
 
@@ -783,8 +815,12 @@ Verlust steht dort die 95-%-Obergrenze.
 
 ### 8.7 Auswerteskripte
 
-Aufruf jeweils `python3 tools/<skript> <verz> <messfenster_ms>`;
-`tools/bench auswerten` setzt das Messfenster selbst.
+Aufruf jeweils `python3 tools/<skript> <verz> [messfenster_ms]`; ohne
+Angabe gilt das Messfenster aus `common/slot.h`. Alle lesen auch die
+Rohprotokolle von `langzeit.py` (`<verz>/roh/`) und trennen dann nach
+Epochen. Gemeinsame Bausteine (Pfade, Konstanten aus den Headern,
+Board-Zuordnung, Zerlegen der Protokollzeilen) liegen in
+`tools/cubelog.py`.
 
 | Skript                  | Test | Ausgabe |
 |-------------------------|------|---------|
@@ -1033,9 +1069,9 @@ Beides hat das Programm ohne Messverlust abgefangen.
       ebenso schon in den Laeufen vom 13.10.). Vermutlich rastet die
       Reihenfolge von Einspeiser und Eingangsstufe im Token-Ring in einer
       von zwei Phasen ein. Ungeklaert.
-- [ ] `tools/bootsel flash-alle`: Board 0010 verpasst regelmaessig den
-      Wechsel in den BOOTSEL-Modus und muss mit `tools/cube flash 0010`
-      nachgeflasht werden. Flash-Wege der Werkzeuge vereinheitlichen.
+- [x] Sammelflashen: 0010 scheiterte regelmaessig. Ursache war der
+      Start-Reset der zuerst geflashten Quelle (8.4). Flash-Wege in
+      `tools/firmware.py` vereinheitlicht (2026-10-22).
 - [ ] Seltene Bitschlupfe auf Router-Kanten in D3 (`0100 -> 1100`,
       `0011 -> 1011`, ~1e-9, nur in Saettigung) eingrenzen, siehe 10.5.
 - [x] Langzeitlauf mit periodischem Reset: `tools/langzeit.py` (8.6).

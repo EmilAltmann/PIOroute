@@ -60,7 +60,6 @@ import collections
 import csv
 import glob
 import os
-import re
 import selectors
 import signal
 import statistics
@@ -72,24 +71,16 @@ import tty
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-MAP = ROOT / "tools" / "boards.map"
-PICOTOOL = Path.home() / ".pico-sdk/picotool/2.3.0/picotool/picotool"
-FELD = re.compile(r"(\w+)=([-\w>,.]+)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import firmware  # noqa: E402
+from cubelog import (ROOT, QUELLE, SENKE, SLOT_MS, SLOT_SEND_MS,  # noqa: E402
+                     SLOT_EPOCH_MS, adr, felder, konst, liste, seriennummern)
+
 T = list(range(1, 15))
-QUELLE, SENKE = "0000", "1111"
 
-
-def konst(datei, name):
-    text = (ROOT / "common" / datei).read_text()
-    m = re.search(rf"^#define {name}\s+(\d+)u?", text, re.M)
-    return int(m.group(1))
-
-
-SLOT_S = konst("slot.h", "SLOT_MS") / 1000
-FENSTER_S = (konst("slot.h", "SLOT_MS") - konst("slot.h", "SLOT_START_MS")
-             - konst("slot.h", "SLOT_GUARD_MS")) / 1000
-EPOCH_S = konst("slot.h", "SLOT_EPOCH_MS") / 1000
+SLOT_S = SLOT_MS / 1000
+FENSTER_S = SLOT_SEND_MS / 1000
+EPOCH_S = SLOT_EPOCH_MS / 1000
 SLOTS = konst("workload.h", "WL_LEVELS") * konst("workload.h", "WL_STRATEGIES")
 
 # Nach einem Reset melden sich 15 Boards neu an. In diesem Fenster
@@ -121,14 +112,6 @@ RESETARTEN = {
     "neustart_unerwartet": "Board unerwartet neu gestartet",
     "quelle_neustart": "Quelle neu gestartet",
 }
-
-
-def adr(x):
-    return format(x, "04b")
-
-
-def liste(s):
-    return [int(v) for v in s.split(",")]
 
 
 def jetzt():
@@ -219,11 +202,8 @@ class Langzeit:
         self.verz = Path(args.verz)
         (self.verz / "roh").mkdir(parents=True, exist_ok=True)
 
-        self.boards = {}
-        for z in MAP.read_text().splitlines():
-            t = z.split()
-            if len(t) >= 2:
-                self.boards[t[0]] = Board(t[0], t[1], self.verz / "roh")
+        self.boards = {a: Board(a, ser, self.verz / "roh")
+                       for a, ser in seriennummern().items()}
         if QUELLE not in self.boards or SENKE not in self.boards:
             sys.exit("boards.map ohne Quelle oder Senke")
 
@@ -367,7 +347,7 @@ class Langzeit:
         if not z.startswith(("WLTX ", "WLNODE ", "WLRX ")):
             return
 
-        f = dict(FELD.findall(z))
+        f = felder(z)
         try:
             key = (self.epoche, int(f["durchlauf"]), int(f["slot"]))
         except (KeyError, ValueError):
@@ -440,7 +420,7 @@ class Langzeit:
 
     def quelle_neu_starten(self):
         self.quelle_reboots += 1
-        subprocess.run([str(PICOTOOL), "reboot", "-f", "--ser",
+        subprocess.run([str(firmware.PICOTOOL), "reboot", "-f", "--ser",
                         self.boards[QUELLE].ser],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=20)
@@ -898,41 +878,6 @@ def drift_ppm(pkte):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var * 1e6
 
 
-def flashen(boards, ziele, route):
-    env = dict(os.environ)
-    home = Path.home()
-    env["PATH"] = (f"{home}/.pico-sdk/cmake/v4.3.4/bin:"
-                   f"{home}/.pico-sdk/ninja/v1.13.2:" + env["PATH"])
-    env.setdefault("PICO_SDK_PATH", f"{home}/.pico-sdk/sdk/2.3.0")
-    print(f"Baue Lastbetrieb-Firmware (Ziele {ziele}, Routing {route}) ...",
-          flush=True)
-    subprocess.run(["cmake", "-S", str(ROOT), "-B", str(ROOT / "build"),
-                    "-DCUBE_NODETEST=", "-DCUBE_WORKLOAD=ON",
-                    f"-DCUBE_WL_TARGETS={ziele}", "-DCUBE_WL_ROT=0",
-                    "-DCUBE_WL_ECUBE_ONLY=" + ("ON" if route == "e-cube" else "OFF"),
-                    "-DCUBE_WL_BALANCED_ONLY=" + ("ON" if route == "ausgeglichen"
-                                                  else "OFF")],
-                   env=env, check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["cmake", "--build", str(ROOT / "build"), "-j8"],
-                   env=env, check=True, stdout=subprocess.DEVNULL)
-    fehl = []
-    for a, ser in boards:
-        print(f"flashe {a} ...", flush=True)
-        r = subprocess.run([str(ROOT / "tools" / "cube"), "flash", a])
-        ok = r.returncode == 0
-        for _ in range(60):
-            if glob.glob(f"/dev/serial/by-id/*_{ser}-if00"):
-                break
-            time.sleep(0.5)
-        else:
-            ok = False
-        if not ok:
-            fehl.append(a)
-        time.sleep(1)
-    if fehl:
-        sys.exit(f"Flashen fehlgeschlagen: {' '.join(fehl)}")
-
-
 def main():
     ap = argparse.ArgumentParser(description="Langzeittest im Lastbetrieb")
     ap.add_argument("--stunden", type=float, default=0,
@@ -956,8 +901,9 @@ def main():
     args = ap.parse_args()
 
     if args.flashen:
-        boards = [z.split()[:2] for z in MAP.read_text().splitlines() if z.split()]
-        flashen(boards, args.ziele, args.route)
+        if not firmware.aufspielen("workload", ziele=args.ziele,
+                                   route=args.route):
+            sys.exit("Bauen oder Flashen fehlgeschlagen")
         time.sleep(3)
 
     lz = Langzeit(args)

@@ -12,10 +12,12 @@ Firmware etwas anderes meint, als hier erwartet wird.
 """
 
 import csv
-import re
 import statistics
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cubelog import SLOT_SEND_MS, adr, felder  # noqa: E402
 
 DIMS = 4
 SINK = 0xF
@@ -88,10 +90,6 @@ def build_paths():
 PATHS = build_paths()
 
 
-def adr(a):
-    return format(a, "04b")
-
-
 def weg(p):
     return ">".join(adr(n) for n in p["nodes"])
 
@@ -99,9 +97,6 @@ def weg(p):
 # ------------------------------------------------------------
 # Logs lesen
 # ------------------------------------------------------------
-
-FELD = re.compile(r"(\w+)=([-\w>]+)")
-
 
 def parse(verzeichnis):
     mess = {}          # slot -> liste von messungen
@@ -140,7 +135,7 @@ def parse(verzeichnis):
             zeile = zeile.strip()
 
             if zeile.startswith("BENCH "):
-                f = dict(FELD.findall(zeile))
+                f = felder(zeile)
                 slot = int(f["slot"])
                 mess.setdefault(slot, []).append({
                     "melder": knoten,
@@ -152,7 +147,7 @@ def parse(verzeichnis):
                     "weg": f.get("weg", ""),
                 })
             elif zeile.startswith("BENCHTX "):
-                f = dict(FELD.findall(zeile))
+                f = felder(zeile)
                 slot = int(f["slot"])
                 tx.setdefault(slot, []).append({
                     "melder": knoten,
@@ -162,7 +157,7 @@ def parse(verzeichnis):
                     "takte": int(f["takte"]),
                 })
             elif zeile.startswith("BENCHSTRAY "):
-                f = dict(FELD.findall(zeile))
+                f = felder(zeile)
                 stray.append({
                     "melder": knoten,
                     "slot": int(f["slot"]),
@@ -188,7 +183,7 @@ def main():
         return 1
 
     verzeichnis = sys.argv[1]
-    sende_ms = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
+    sende_ms = int(sys.argv[2]) if len(sys.argv) > 2 else SLOT_SEND_MS
     fenster = sende_ms / 1000.0
 
     mess, tx, stray, header, verworfen = parse(verzeichnis)

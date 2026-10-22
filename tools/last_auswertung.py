@@ -12,15 +12,15 @@ Firmware faehrt.
 """
 
 import csv
-import itertools
 import re
 import statistics
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cubelog import ROOT, SLOT_SEND_MS, adr, felder, liste, protokoll  # noqa: E402
+
 T = list(range(1, 15))
-FELD = re.compile(r"(\w+)=([-\w>,.]+)")
 
 # Kapazitaeten aus dem Einzelpfad-Benchmark (Pakete/s)
 CAP_SRC = 78000       # Quelle -> Transit
@@ -28,9 +28,6 @@ CAP_IN = 75000        # Transit -> Transit (Eingangsstufe)
 CAP_SINK = 145000     # Transit -> Senke
 CAP_ROUTER = 145000   # interner Link eines Knotens
 
-
-def adr(x):
-    return format(x, "04b")
 
 
 # ------------------------------------------------------------
@@ -91,31 +88,28 @@ def modell(strategie):
 # Protokolle
 # ------------------------------------------------------------
 
-def liste(s):
-    return [int(v) for v in s.split(",")]
-
 
 def lies(verzeichnis):
+    """
+    Slotberichte nach Slot sortiert. Schluessel (epoche, durchlauf,
+    slot); epoche ist 0, ausser bei Rohprotokollen von langzeit.py.
+    """
     quelle, knoten, senke = {}, {}, {}
-    for datei in sorted(Path(verzeichnis).glob("*.log")):
-        for z in datei.read_text(errors="replace").splitlines():
-            z = z.strip()
-            if not z.startswith(("WLTX ", "WLNODE ", "WLRX ")):
-                continue
-            f = dict(FELD.findall(z))
-            try:
-                key = (int(f["durchlauf"]), int(f["slot"]))
-                if z.startswith("WLTX "):
-                    f["ziele"] = liste(f["ziele"])
-                    quelle[key] = f
-                elif z.startswith("WLNODE "):
-                    knoten.setdefault(key, {})[int(f["knoten"], 2)] = f
-                else:
-                    for k in ("antworten", "luecken", "erste", "eingaenge"):
-                        f[k] = liste(f[k])
-                    senke[key] = f
-            except (KeyError, ValueError):
-                continue    # angeschnittene Zeile beim Wiederverbinden
+    for _, epoche, z in protokoll(verzeichnis, ("WLTX ", "WLNODE ", "WLRX ")):
+        f = felder(z)
+        try:
+            key = (epoche or 0, int(f["durchlauf"]), int(f["slot"]))
+            if z.startswith("WLTX "):
+                f["ziele"] = liste(f["ziele"])
+                quelle[key] = f
+            elif z.startswith("WLNODE "):
+                knoten.setdefault(key, {})[int(f["knoten"], 2)] = f
+            else:
+                for k in ("antworten", "luecken", "erste", "eingaenge"):
+                    f[k] = liste(f[k])
+                senke[key] = f
+        except (KeyError, ValueError):
+            continue    # angeschnittene Zeile beim Wiederverbinden
     return quelle, knoten, senke
 
 
@@ -125,7 +119,7 @@ def main():
         return 1
 
     verz = sys.argv[1]
-    fenster = (int(sys.argv[2]) if len(sys.argv) > 2 else 1500) / 1000.0
+    fenster = (int(sys.argv[2]) if len(sys.argv) > 2 else SLOT_SEND_MS) / 1000.0
 
     quelle, knoten, senke = lies(verz)
     keys = sorted(set(quelle) & set(senke))
@@ -173,7 +167,7 @@ def main():
                        default=0)
 
         zeilen.append({
-            "durchlauf": key[0], "slot": key[1],
+            "epoche": key[0], "durchlauf": key[1], "slot": key[2],
             "route": q["route"], "angebot": int(q["angebot"]),
             "gesendet_s": int(q["gesendet"]) / fenster,
             "antworten_s": int(s["summe"]) / fenster,
@@ -271,7 +265,8 @@ def main():
         for key, t in ereignisse:
             q = quelle[key]
             a = q["angebot"] if q["angebot"] != "0" else "max"
-            print(f"  Durchlauf {key[0]} Slot {key[1]:>2} {q['route']:<12} "
+            ep = f"Epoche {key[0]} " if key[0] else ""
+            print(f"  {ep}Durchlauf {key[1]} Slot {key[2]:>2} {q['route']:<12} "
                   f"Angebot {a}")
             for fe, k, maske, fr, lu in t[:6]:
                 fz = f" bekam Anfragen fuer {ziele(maske)}" if maske else ""

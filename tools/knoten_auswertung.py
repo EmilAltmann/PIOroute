@@ -9,12 +9,12 @@ Fremdzustellungen an unbeteiligten Knoten (NTSTRAY) zeigen, ob der
 Pruefling Verkehr in die falsche Richtung schickt.
 """
 
-import re
 import statistics
 import sys
 from pathlib import Path
 
-FELD = re.compile(r"(\w+)=([-\w>,.:]+)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cubelog import SLOT_SEND_MS, felder, protokoll  # noqa: E402
 ART = {0: "lokal", 1: "weiter", 2: "eingespeist"}
 
 
@@ -29,32 +29,28 @@ def stromname(i):
 
 def lies(verz):
     tx, dut, rx, stray = {}, {}, {}, {}
-    for f in sorted(Path(verz).glob("*.log")):
-        for z in f.read_text(errors="replace").splitlines():
-            z = z.strip()
-            if not z.startswith(("NTTX ", "NTDUT ", "NTRX ", "NTSTRAY ")):
-                continue
-            r = dict(FELD.findall(z))
-            try:
-                key = (int(r["durchlauf"]), int(r["slot"]))
-                if z.startswith("NTTX "):
-                    r["s"] = {int(a): int(b) for a, b in
-                              (x.split(":") for x in r.get("s", "").split(",") if x)}
-                    tx[key] = r
-                elif z.startswith("NTDUT "):
-                    r["empf"] = {int(p[0]): [int(v) for v in p[1:]] for p in
-                                 (x.split(":") for x in r["empfangen"].split(","))}
-                    r["inj"] = {int(a): int(b) for a, b in
-                                (x.split(":") for x in r["eingespeist"].split(","))}
-                    dut[key] = r
-                elif z.startswith("NTRX "):
-                    r["s"] = {int(p[0]): [int(v) for v in p[1:]] for p in
-                              (x.split(":") for x in r.get("s", "").split(",") if x)}
-                    rx[key] = r
-                else:
-                    stray.setdefault(key, []).append(r)
-            except (KeyError, ValueError, IndexError):
-                continue    # angeschnittene Zeile
+    for _, epoche, z in protokoll(verz, ("NTTX ", "NTDUT ", "NTRX ", "NTSTRAY ")):
+        r = felder(z)
+        try:
+            key = (epoche or 0, int(r["durchlauf"]), int(r["slot"]))
+            if z.startswith("NTTX "):
+                r["s"] = {int(a): int(b) for a, b in
+                          (x.split(":") for x in r.get("s", "").split(",") if x)}
+                tx[key] = r
+            elif z.startswith("NTDUT "):
+                r["empf"] = {int(p[0]): [int(v) for v in p[1:]] for p in
+                             (x.split(":") for x in r["empfangen"].split(","))}
+                r["inj"] = {int(a): int(b) for a, b in
+                            (x.split(":") for x in r["eingespeist"].split(","))}
+                dut[key] = r
+            elif z.startswith("NTRX "):
+                r["s"] = {int(p[0]): [int(v) for v in p[1:]] for p in
+                          (x.split(":") for x in r.get("s", "").split(",") if x)}
+                rx[key] = r
+            else:
+                stray.setdefault(key, []).append(r)
+        except (KeyError, ValueError, IndexError):
+            continue    # angeschnittene Zeile
     return tx, dut, rx, stray
 
 
@@ -63,7 +59,7 @@ def main():
         print("Aufruf: knoten_auswertung.py <verzeichnis> [sendefenster_ms]")
         return 1
     verz = sys.argv[1]
-    fenster = (int(sys.argv[2]) if len(sys.argv) > 2 else 1500) / 1000.0
+    fenster = (int(sys.argv[2]) if len(sys.argv) > 2 else SLOT_SEND_MS) / 1000.0
 
     tx, dut, rx, stray = lies(verz)
     keys = sorted(set(tx) & set(dut) & set(rx))
@@ -162,7 +158,8 @@ def main():
         print("-" * 78)
         for z in gestoert[:30]:
             k = z["key"]
-            print(f"  D{k[0]} S{k[1]:>3} {z['dut']} Eingaenge {z['eingaenge']} "
+            ep = f"E{k[0]} " if k[0] else ""
+            print(f"  {ep}D{k[1]} S{k[2]:>3} {z['dut']} Eingaenge {z['eingaenge']} "
                   f"lokal {z['lokal']}% einsp {'an' if z['einspeisen'] else 'aus'}: "
                   f"Verlust {z['verlust']}, Luecken {z['luecken']}, "
                   f"fremd {z['fremd']}")

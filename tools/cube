@@ -10,29 +10,17 @@
 #   Seriennummer    aus der Flash-ID des Chips, unveraenderlich
 #                   -> sagt, WELCHES Board es physisch ist
 #
-# Geflasht wird ausschliesslich ueber die Seriennummer, und nur
-# nachdem der Produktstring zur Zieladresse passt. Damit kann kein
-# Board versehentlich die Firmware eines anderen bekommen.
-#
-# Ist irgendwo die falsche Firmware drauf, greift die Sicherung
-# absichtlich -- dann braucht es "flash <adresse> <seriennummer>",
-# also eine bewusste Entscheidung.
+# Geflasht wird ueber tools/firmware.py: ausschliesslich ueber die
+# Seriennummer, und nur wenn der Produktstring zur Zieladresse passt.
+# Damit kann kein Board versehentlich die Firmware eines anderen
+# bekommen. Ist irgendwo die falsche Firmware drauf, greift die
+# Sicherung absichtlich -- dann braucht es "flash <adresse>
+# <seriennummer>", also eine bewusste Entscheidung.
 # ============================================================
 
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD="$ROOT/build"
 MAP="$ROOT/tools/boards.map"
-PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
-
-# Adresse -> UF2
-uf2_for() {
-    case "$1" in
-        0000) echo "$BUILD/source/cube_source.uf2" ;;
-        1111) echo "$BUILD/sink/cube_sink.uf2" ;;
-        *)    echo "$BUILD/transit/cube_transit_$1.uf2" ;;
-    esac
-}
 
 # Alle angeschlossenen Wuerfel-Boards: adresse seriennummer tty
 inventory() {
@@ -84,51 +72,17 @@ cmd_read() {
     return 1
 }
 
+# Flashen laeuft ueber tools/firmware.py, den einzigen Flash-Weg.
+# Mit Seriennummer: bewusst ein bestimmtes Board, auch wenn dessen
+# Produktname nicht zur Adresse passt.
 cmd_flash() {
-    local want="$1" forced="${2:-}" uf2 addr ser tty found=""
-    uf2="$(uf2_for "$want")"
-    [ -f "$uf2" ] || { echo "Kein Image: $uf2" >&2; return 1; }
-
+    local want="$1" forced="${2:-}"
     if [ -n "$forced" ]; then
-        # Bewusste Korrektur: Seriennummer schlaegt Produktstring.
-        found="$forced"
         echo "ACHTUNG: erzwungen auf Seriennummer $forced"
+        python3 "$ROOT/tools/firmware.py" flashen --ser "$forced" --erzwingen "$want"
     else
-        while read -r addr ser tty; do
-            [ "$addr" = "$want" ] && found="$ser"
-        done < <(inventory)
-        if [ -z "$found" ]; then
-            echo "Kein Board meldet sich als $want." >&2
-            echo "Traegt es die falsche Firmware, bewusst erzwingen:" >&2
-            echo "  $0 flash $want <seriennummer>" >&2
-            return 1
-        fi
+        python3 "$ROOT/tools/firmware.py" flashen "$want"
     fi
-
-    echo "flashe $want  ->  Seriennummer $found"
-
-    # picotool schickt das Board nur in den BOOTSEL-Modus; geschrieben
-    # wird per Kopie aufs Laufwerk. Ein abgebrochenes "picotool load"
-    # hinterliess bei 0011 und 0100 ein halbes Image, mit dem die
-    # Boards nicht mehr bis zum USB kamen.
-    if lsblk -rno LABEL 2>/dev/null | grep -qx RPI-RP2; then
-        echo "Schon ein Board im BOOTSEL-Modus -- Zuordnung unklar." >&2
-        return 1
-    fi
-    # Der Neustart greift nicht immer beim ersten Mal (0010).
-    local dev="" mnt="" w v
-    for v in 1 2; do
-        "$PICOTOOL" reboot -u -f --ser "$found" >/dev/null 2>&1
-        for w in $(seq 1 30); do
-            dev="$(lsblk -rno NAME,LABEL | awk '$2=="RPI-RP2"{print "/dev/"$1; exit}')"
-            [ -n "$dev" ] && break 2
-            sleep 0.5
-        done
-    done
-    [ -n "$dev" ] || { echo "FEHLGESCHLAGEN: kein BOOTSEL-Laufwerk" >&2; return 1; }
-    mnt="$(findmnt -rn -o TARGET -S "$dev")"
-    [ -n "$mnt" ] || { udisksctl mount -b "$dev" >/dev/null 2>&1; mnt="$(findmnt -rn -o TARGET -S "$dev")"; }
-    cp "$uf2" "$mnt/" && sync && echo "fertig" || { echo "FEHLGESCHLAGEN" >&2; return 1; }
 }
 
 cmd_reset() {

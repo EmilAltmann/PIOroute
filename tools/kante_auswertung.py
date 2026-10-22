@@ -17,22 +17,18 @@ Gezaehlt werden nur Slots, die langzeit.py vollstaendig ausgewertet hat
 import collections
 import csv
 import importlib.util
-import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-FELD = re.compile(r"(\w+)=([-\w>,.]+)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cubelog import ROOT, adr, felder, protokoll  # noqa: E402
+
 T = list(range(1, 15))
 
 spec = importlib.util.spec_from_file_location(
     "last", ROOT / "tools" / "last_auswertung.py")
 last = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(last)
-
-
-def adr(x):
-    return format(x, "04b")
 
 
 def weg(route, x):
@@ -48,25 +44,18 @@ def lies(verz):
             slots[(r["epoche"], r["durchlauf"], r["slot"])] = r["status"]
 
     tx, kn = {}, collections.defaultdict(dict)
-    for datei in sorted((verz / "roh").glob("*.log")):
-        for z in datei.open(errors="replace"):
-            p = z.split(" ", 3)
-            if len(p) < 4:
-                continue
-            zeile = p[3]
-            if not zeile.startswith(("WLTX ", "WLNODE ")):
-                continue
-            f = dict(FELD.findall(zeile))
-            try:
-                key = (p[0][1:], f["durchlauf"], f["slot"])
-            except KeyError:
-                continue
-            if key not in slots:
-                continue
-            if zeile.startswith("WLTX "):
-                tx[key] = f
-            elif slots[key] == "fehler":
-                kn[key][f.get("knoten")] = f
+    for _, epoche, zeile in protokoll(verz, ("WLTX ", "WLNODE ")):
+        f = felder(zeile)
+        try:
+            key = (str(epoche), f["durchlauf"], f["slot"])
+        except KeyError:
+            continue
+        if key not in slots:
+            continue
+        if zeile.startswith("WLTX "):
+            tx[key] = f
+        elif slots[key] == "fehler":
+            kn[key][f.get("knoten")] = f
     return slots, tx, kn
 
 

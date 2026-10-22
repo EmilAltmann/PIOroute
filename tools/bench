@@ -36,7 +36,6 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAP="$ROOT/tools/boards.map"
 COMMON="$ROOT/common"
-PICOTOOL="$HOME/.pico-sdk/picotool/2.3.0/picotool/picotool"
 
 # Konstante aus einem Header in common/ lesen: konst <datei> <name>
 konst() {
@@ -170,69 +169,6 @@ cmd_auswerten() {
     fi
 }
 
-# Ein Board flashen -- ohne dass picotool je in den Flash schreibt.
-#
-# Frueher schrieb "picotool load" direkt. Brach picotool dabei ab
-# (bei 0011 und 0100 mehrfach geschehen, "Aborted"), blieb ein halb
-# geschriebenes Image zurueck: Das Board startete es, kam nie bis
-# zum USB und war nach jedem Neustart sofort verschwunden. Retten
-# liess es sich nur noch mit flash_nuke und BOOTSEL von Hand.
-#
-# Jetzt darf picotool das Board nur noch in den BOOTSEL-Modus
-# schicken. Geschrieben wird per Dateikopie auf das Laufwerk
-# RPI-RP2. Der Boot-ROM uebernimmt ein UF2 blockweise und startet
-# erst, wenn alle Bloecke da sind -- eine abgebrochene Kopie laesst
-# das Board im BOOTSEL-Modus stehen statt mit Muell im Flash.
-#
-# Es darf dabei immer nur EIN Board im BOOTSEL-Modus sein, sonst
-# waere nicht eindeutig, welches Laufwerk zu welchem Board gehoert.
-bootsel_drive() {
-    lsblk -rno NAME,LABEL 2>/dev/null |
-        awk '$2=="RPI-RP2"{print "/dev/"$1}'
-}
-
-flash_one() {
-    local ser="$1" uf2="$2" dev mnt w
-
-    if [ -n "$(bootsel_drive)" ]; then
-        echo "  Schon ein Board im BOOTSEL-Modus -- Zuordnung unklar." >&2
-        return 1
-    fi
-
-    # Der Neustart in den BOOTSEL-Modus greift nicht immer beim
-    # ersten Mal (bei 0010 beobachtet) -- dann einmal wiederholen.
-    local versuch
-    for versuch in 1 2; do
-        "$PICOTOOL" reboot -u -f --ser "$ser" >/dev/null 2>&1
-        for w in $(seq 1 30); do
-            dev="$(bootsel_drive)"
-            [ -n "$dev" ] && break 2
-            sleep 0.5
-        done
-    done
-    if [ -z "$dev" ] || [ "$(echo "$dev" | wc -l)" -ne 1 ]; then
-        echo "  $ser: kein eindeutiges BOOTSEL-Laufwerk erschienen" >&2
-        return 1
-    fi
-
-    mnt="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
-    if [ -z "$mnt" ]; then
-        udisksctl mount -b "$dev" >/dev/null 2>&1
-        mnt="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null)"
-    fi
-    [ -n "$mnt" ] || return 1
-
-    cp "$uf2" "$mnt/" && sync || return 1
-
-    # Warten, bis das Board mit seiner Seriennummer zurueck ist.
-    for w in $(seq 1 30); do
-        [ -n "$(geraet "$ser")" ] && return 0
-        sleep 0.5
-    done
-    echo "  $ser: nach dem Flashen nicht zurueckgekommen" >&2
-    return 1
-}
-
 # Knotentest: bauen, alle 16 flashen, messen, auswerten.
 #
 # Alle Boards muessen denselben Pruefling kennen -- sie leiten den
@@ -247,35 +183,16 @@ cmd_knoten() {
         return 1
     fi
 
-    export PATH="$HOME/.pico-sdk/cmake/v4.3.4/bin:$HOME/.pico-sdk/ninja/v1.13.2:$PATH"
-    export PICO_SDK_PATH="${PICO_SDK_PATH:-$HOME/.pico-sdk/sdk/2.3.0}"
-
-    echo "Baue Knotentest fuer $dut ..."
-    cmake -S "$ROOT" -B "$ROOT/build" -DCUBE_NODETEST="$dut" \
-          -DCUBE_WORKLOAD=OFF >/dev/null 2>&1 || return 1
-    cmake --build "$ROOT/build" -j8 >/dev/null 2>&1 || return 1
-
     if [ -n "${KEIN_FLASH:-}" ]; then
-        echo "KEIN_FLASH gesetzt: Boards muessen die passende Firmware schon haben."
+        echo "KEIN_FLASH gesetzt: nur bauen, die Boards muessen die passende Firmware schon haben."
+        python3 "$ROOT/tools/firmware.py" bauen --nodetest "$dut" || return 1
     else
-    echo "Flashe alle 16 Boards ..."
-    local a ser uf2 fail=""
-    while read -r a ser; do
-        [ -n "$a" ] || continue
-        case "$a" in
-            0000) uf2="$ROOT/build/source/cube_source.uf2" ;;
-            1111) uf2="$ROOT/build/sink/cube_sink.uf2" ;;
-            *)    uf2="$ROOT/build/transit/cube_transit_$a.uf2" ;;
-        esac
-        flash_one "$ser" "$uf2" || fail="$fail $a"
-        sleep 1
-    done < "$MAP"
-    if [ -n "$fail" ]; then
-        echo "Flashen fehlgeschlagen:$fail -- Abbruch." >&2
-        echo "Alle anderen sind geflasht. Fehlende Boards von Hand flashen" >&2
-        echo "(BOOTSEL + UF2 kopieren), dann mit KEIN_FLASH=1 neu starten." >&2
-        return 1
-    fi
+        python3 "$ROOT/tools/firmware.py" aufspielen --nodetest "$dut" || {
+            echo "Bauen oder Flashen fehlgeschlagen -- Abbruch." >&2
+            echo "Einzelne Boards nachflashen: tools/firmware.py flashen <adr>," >&2
+            echo "dann mit KEIN_FLASH=1 neu starten." >&2
+            return 1
+        }
     fi
 
     # Warten, bis alle wieder am USB sind.
