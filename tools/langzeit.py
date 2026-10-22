@@ -73,7 +73,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware  # noqa: E402
 from cubelog import (ROOT, QUELLE, SENKE, SLOT_MS, SLOT_SEND_MS,  # noqa: E402
-                     SLOT_EPOCH_MS, adr, felder, konst, liste, seriennummern)
+                     SLOT_EPOCH_MS, adr, felder, kennung, konst, liste,
+                     seriennummern)
 
 T = list(range(1, 15))
 
@@ -277,6 +278,8 @@ class Langzeit:
         self.fertig = set()          # abgeschlossene Slots dieser Epoche
         self.fehler_in_folge = 0
         self.config = {}
+        self.versionen = {}          # Adresse -> Firmware-Kennung (VERSION)
+        self.versionen_gemeldet = False
 
         # Bilanz
         self.n_slots = self.n_ok = self.n_fehler = self.n_unvollst = 0
@@ -400,6 +403,10 @@ class Langzeit:
         """
         seit_reset = t - self.reset_zeit
 
+        if z.startswith("VERSION "):
+            self.version(b, felder(z))
+            return
+
         if z.startswith(("=== Einzelpfad", "=== Knotentest", "BENCH", "NT")):
             self.beenden("Board {} laeuft nicht im Lastbetrieb ({}). "
                          "Mit --flashen neu starten.".format(b.addr, z[:40]))
@@ -472,6 +479,28 @@ class Langzeit:
         e["teile"][wer] = (f, t)
 
     # ---------------- Resets ----------------
+
+    def version(self, b, f):
+        """Firmware-Kennung eines Boards vermerken und vergleichen.
+
+        Meldet ein Board eine andere Kennung als die uebrigen, wird das
+        als Ereignis protokolliert.
+
+        Args:
+            b: Das Board.
+            f: Felder der VERSION-Zeile.
+        """
+        neu = kennung(f)
+        alt = self.versionen.get(b.addr)
+        self.versionen[b.addr] = neu
+        andere = {k for a, k in self.versionen.items() if a != b.addr}
+        if alt is None and not self.versionen_gemeldet:
+            self.versionen_gemeldet = True
+            self.ereignis(f"Firmware: {neu}")
+        if andere and neu not in andere:
+            self.ereignis(f"WARNUNG: Board {b.addr} traegt andere Firmware: {neu}")
+        elif alt is not None and alt != neu:
+            self.ereignis(f"Board {b.addr} meldet neue Firmware: {neu}")
 
     def neue_epoche(self, grund, art, t):
         """Eine neue Epoche beginnen: Buchfuehrung zuruecksetzen, Reset vermerken.
@@ -845,6 +874,13 @@ class Langzeit:
             w(f"- **Uhrversatz (Spanne aller Boards):** aktuell "
               f"{self.spanne * 1000:.1f} ms, hoechstens {self.max_spanne * 1000:.1f} ms, "
               f"Grenze {self.args.max_versatz_ms:.0f} ms")
+        kennungen = sorted(set(self.versionen.values()))
+        if len(kennungen) == 1:
+            w(f"- **Firmware:** {kennungen[0]} ({len(self.versionen)} Boards)")
+        elif kennungen:
+            w("- **Firmware: WARNUNG, verschiedene Staende:** " + "; ".join(
+                f"{k}: " + " ".join(sorted(a for a, v in self.versionen.items()
+                                           if v == k)) for k in kennungen))
         w(f"- **Firmware (aus WLTX):** Rotation {self.config.get('rot', '?')}, "
           f"Ziele {self.config.get('ziele', '?')}")
         ziele = int(self.args.ziele, 16)

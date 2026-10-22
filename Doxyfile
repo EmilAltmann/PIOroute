@@ -1,0 +1,40 @@
+# Doxygen-Konfiguration fuer die Firmware.
+#
+#   doxygen            -> build/doku/html/index.html
+#
+# Nur die Abweichungen vom Standard; alles andere wie in
+# "doxygen -g". Die Python-Werkzeuge dokumentiert pydoc
+# (python3 -m pydoc tools/firmware.py).
+
+PROJECT_NAME           = "PIO-Wuerfel"
+PROJECT_BRIEF          = "Gerichteter 4D-Hyperwuerfel aus 16 RP2040, Vermittlung in PIO"
+OUTPUT_DIRECTORY       = build/doku
+OUTPUT_LANGUAGE        = German
+
+INPUT                  = README.md common source transit sink
+FILE_PATTERNS          = *.c *.h *.md
+RECURSIVE              = NO
+USE_MDFILE_AS_MAINPAGE = README.md
+
+# main.c und modus_*.c gibt es in jeder Firmware; die @file-Bloecke
+# nennen deshalb den Pfad (z.B. "@file source/main.c").
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+
+# static-Funktionen sind dokumentiert und sollen erscheinen.
+EXTRACT_STATIC         = YES
+EXTRACT_ALL            = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_NO_PARAMDOC       = YES
+
+# Die Header sind fuer den Pico gedacht; ohne SDK-Pfade nicht
+# vollstaendig aufloesbar -- das stoert die Dokumentation nicht.
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = NO
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+SOURCE_BROWSER         = YES
+HAVE_DOT               = YES
+CALL_GRAPH             = NO
+QUIET                  = YES

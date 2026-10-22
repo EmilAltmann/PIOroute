@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cubelog import ROOT, SLOT_SEND_MS, adr, felder, liste, protokoll  # noqa: E402
+from cubelog import (ROOT, SLOT_SEND_MS, adr, felder, liste,  # noqa: E402
+                     protokoll, versionstext)
 
 T = list(range(1, 15))
 
@@ -178,6 +179,7 @@ def main():
     print("=" * 78)
     print(f"{len(keys)} vollstaendige Slots (Quelle und Senke), "
           f"Sendefenster {fenster*1000:.0f} ms")
+    print("\n".join(versionstext(verz)))
 
     fehlende_knoten = sorted({adr(x) for k in keys for x in T
                               if x not in knoten.get(k, {})})

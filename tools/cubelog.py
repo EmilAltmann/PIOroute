@@ -192,3 +192,66 @@ def protokoll(verz, praefixe=None):
             if praefixe and not zeile.startswith(praefixe):
                 continue
             yield datei.stem, epoche, zeile
+
+
+# ------------------------------------------------------------
+# Firmware-Kennung (Zeilen "VERSION ...")
+# ------------------------------------------------------------
+
+def kennung(f):
+    """Firmware-Kennung aus den Feldern einer VERSION-Zeile.
+
+    Args:
+        f: Felder der Zeile (felder()).
+
+    Returns:
+        Text wie 'commit=1ea0af9 modus=workload ziele=0x7FFE ...', ohne
+        die Adresse des Boards.
+    """
+    return " ".join(f"{k}={v}" for k, v in f.items() if k != "knoten")
+
+
+def versionen(verz):
+    """Firmware-Kennungen aller Boards eines Messverzeichnisses.
+
+    Je Board gilt die zuletzt gemeldete Kennung.
+
+    Args:
+        verz: Messverzeichnis.
+
+    Returns:
+        Dict Adresse -> Kennung (kennung()).
+    """
+    gefunden = {}
+    for _, _, zeile in protokoll(verz, ("VERSION ",)):
+        f = felder(zeile)
+        if "knoten" in f:
+            gefunden[f["knoten"]] = kennung(f)
+    return gefunden
+
+
+def versionstext(verz):
+    """Zusammenfassung der Firmware-Kennungen fuer eine Auswertung.
+
+    Args:
+        verz: Messverzeichnis.
+
+    Returns:
+        Liste von Textzeilen: die gemeinsame Kennung, oder je Kennung
+        die Boards, die sie melden, mit Warnung.
+    """
+    v = versionen(verz)
+    if not v:
+        return ["Firmware: keine VERSION-Zeilen (aeltere Firmware ohne Kennung)"]
+    gruppen = {}
+    for a, k in sorted(v.items()):
+        gruppen.setdefault(k, []).append(a)
+    if len(gruppen) == 1:
+        k, boards = next(iter(gruppen.items()))
+        fehlt = sorted(set(ALLE) - set(boards))
+        zeile = f"Firmware: {k} ({len(boards)} Boards"
+        return [zeile + (f", ohne Meldung: {' '.join(fehlt)})" if fehlt else ")")]
+    zeilen_ = ["WARNUNG: Die Boards tragen verschiedene Firmware:"]
+    for k, boards in gruppen.items():
+        zeilen_.append(f"  {k}: {' '.join(boards)}")
+    return zeilen_

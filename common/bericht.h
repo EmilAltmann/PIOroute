@@ -2,6 +2,8 @@
 #define BERICHT_H
 
 #include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
 
 #include "pico/stdlib.h"
 #include "pico/stdio_usb.h"
@@ -78,6 +80,36 @@ static inline void konsole_warten(uint32_t max_ms)
     }
 
     sleep_ms(600);
+}
+
+#ifndef CUBE_COMMIT
+#define CUBE_COMMIT "unbekannt"
+#endif
+#ifndef CUBE_BUILD_INFO
+#define CUBE_BUILD_INFO ""
+#endif
+
+/**
+ * @brief Kern 1: Versionszeile ausgeben, einmal je Start bzw. Reset.
+ *
+ * Gerufen vor jedem Slotbericht; geschrieben wird nur beim ersten
+ * Aufruf, solange *gedruckt false ist. So steht die Zeile hinter dem
+ * Reset im Protokoll -- eine Startmeldung wuerde tools/bench mit dem
+ * Vorlauf verwerfen. Die Quelle, die beim Wuerfel-Reset nicht neu
+ * startet, setzt *gedruckt nach jedem Reset zurueck.
+ *
+ * Format: "VERSION knoten=0110 commit=1ea0af9 modus=workload ..."
+ *
+ * @param gedruckt Merker des Aufrufers.
+ * @param knoten   Adresse dieses Boards als Text.
+ */
+static inline void version_einmal(bool *gedruckt, const char *knoten)
+{
+    if (!*gedruckt) {
+        printf("VERSION knoten=%s commit=%s %s\n",
+               knoten, CUBE_COMMIT, CUBE_BUILD_INFO);
+        *gedruckt = true;
+    }
 }
 
 #endif /* BERICHT_H */

@@ -77,12 +77,15 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
+    bool     version = false;
     char hier[8];
 
     addr_str(NODE_ADDRESS, hier);
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
+            version_einmal(&version, hier);
+
             const bericht_t b = bericht;
             bench_path_t p;
             char weg[32], von[8], nach[8];

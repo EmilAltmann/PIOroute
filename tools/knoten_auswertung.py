@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cubelog import SLOT_SEND_MS, felder, protokoll  # noqa: E402
+from cubelog import SLOT_SEND_MS, felder, protokoll, versionstext  # noqa: E402
 ART = {0: "lokal", 1: "weiter", 2: "eingespeist"}
 
 
@@ -90,6 +90,7 @@ def main():
     print("Knotentest")
     print("=" * 78)
     print(f"{len(keys)} vollstaendige Slots (Quelle, Pruefling und Senke)")
+    print("\n".join(versionstext(verz)))
     unvollst = sorted(set(tx) - set(keys))
     if unvollst:
         print(f"{len(unvollst)} Slots ohne alle drei Berichte uebersprungen")

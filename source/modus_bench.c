@@ -46,16 +46,20 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
+    bool     version = false;
     uint32_t resets  = 0;
 
     while (true) {
         if (quelle_resets() != resets) {
             resets = quelle_resets();
+            version = false;
             printf("=== Einzelpfad-Benchmark neu gestartet "
                    "(Reset %lu) ===\n", (unsigned long) resets);
         }
 
         if (BERICHT_NEU(bericht_nr, gesehen)) {
+            version_einmal(&version, "0000");
+
             const bericht_t b = bericht;
             bench_path_t p;
             char weg[32], von[8], nach[8];

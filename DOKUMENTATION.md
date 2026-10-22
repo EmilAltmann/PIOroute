@@ -530,6 +530,21 @@ sprechen ueber eine kleine Hardware-Schicht (`quelle.h`, `knoten.h`,
 `senke.h`) mit den PIO-Bloecken und geben ihre Slotberichte ueber
 `bericht.h` an Kern 1.
 
+**Firmware-Kennung.** CMake ermittelt beim Konfigurieren den Commit
+(`git describe --always --dirty`; `-dirty` heisst: mit uncommitteten
+Aenderungen gebaut) und die Testmodus-Optionen. Jede Firmware schreibt
+beides vor ihrem ersten Slotbericht nach jedem Start bzw. Reset als
+Zeile in ihr Protokoll:
+
+```
+VERSION knoten=0110 commit=1ea0af9 modus=workload ziele=0x7FFE route=beide rot=0
+```
+
+Die Auswertungen und `langzeit.py` geben die Kennung aus und warnen,
+wenn nicht alle Boards denselben Stand melden. Nach jedem Commit
+konfiguriert CMake beim naechsten Bauen von selbst neu, damit die
+Kennung nicht veraltet.
+
 Vorrang in `cube_firmware()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
 Einzelpfad-Benchmark (Standard, wenn nichts gesetzt ist).
 
@@ -1160,10 +1175,10 @@ macht die Varianten vergleichbar, und jede neue kostet nur die
 Transportschicht.
 
 **Versionierung.** Git ist seit 2026-10-22 eingerichtet (ohne Messdaten
-und geraetespezifische Dateien, siehe `.gitignore`). Offen ist noch:
-Jede Firmware soll Commit-Hash und CMake-Optionen in die erste
-Protokollzeile schreiben. Sonst ist spaeter
-nicht mehr zuzuordnen, welche Messung zu welchem Stand gehoert.
+und geraetespezifische Dateien, siehe `.gitignore`). Jede Firmware
+schreibt Commit und Testmodus-Optionen als Zeile `VERSION` in ihr
+Protokoll (7.1), damit jede Messung einem Stand des Codes zugeordnet
+werden kann.
 
 **Uhrabgleich ueber eine SYNC-Leitung.** Ende-zu-Ende-Latenz ist bisher
 nicht messbar, weil die Boot-Versaetze im Millisekundenbereich liegen
@@ -1344,7 +1359,8 @@ Je zwei Hardware-Instanzen pro Schnittstelle, weitere ueber PIO.
 ### 12.9 Reihenfolge
 
 1. [ ] Transportschicht abtrennen (12.1)
-2. [x] Git einrichten (2026-10-22); [ ] Commit-Hash in die Protokolle (12.1)
+2. [x] Git einrichten, Commit-Hash und Build-Optionen in die Protokolle
+       (2026-10-22, Zeile `VERSION`)
 3. [ ] SYNC-Leitung und Uhrabgleich (12.1)
 4. [ ] Hashing-Workload und Einzelboard-Vergleich (12.2) -- ohne
        Hardware-Umbau

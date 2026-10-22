@@ -47,9 +47,12 @@ static volatile uint32_t bericht_nr;
 static void kern1(void)
 {
     uint32_t gesehen = 0;
+    bool     version = false;
 
     while (true) {
         if (BERICHT_NEU(bericht_nr, gesehen)) {
+            version_einmal(&version, "1111");
+
             const bericht_t b = bericht;
             nt_cfg_t c;
             char dut[8], msk[8];

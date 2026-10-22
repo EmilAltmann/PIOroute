@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cubelog import SLOT_SEND_MS, adr, felder  # noqa: E402
+from cubelog import SLOT_SEND_MS, adr, felder, versionstext  # noqa: E402
 
 DIMS = 4
 SINK = 0xF
@@ -261,6 +261,7 @@ def main():
     print("Einzelpfad-Benchmark des gerichteten 4D-Hypercubes")
     print("=" * 72)
     print(f"{len(PATHS)} Pfade, Sendefenster {sende_ms} ms je Slot")
+    print("\n".join(versionstext(verzeichnis)))
     print(f"{len(header)} Board(s) haben geliefert: "
           f"{', '.join(sorted(header))}")
     if verworfen:

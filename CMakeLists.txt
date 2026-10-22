@@ -103,6 +103,51 @@ else()
 endif()
 message(STATUS "Testmodus: ${CUBE_MODUS}")
 
+# ------------------------------------------------------------
+# Kennung der Firmware: Commit und Testmodus-Optionen
+# ------------------------------------------------------------
+#
+# Jede Firmware schreibt sie als Zeile "VERSION ..." in ihr Protokoll.
+# Damit laesst sich jede Messung einem Stand des Codes zuordnen, und
+# die Werkzeuge merken, wenn nicht alle Boards dasselbe tragen.
+# "-dirty" heisst: gebaut mit uncommitteten Aenderungen.
+find_package(Git QUIET)
+set(CUBE_COMMIT "unbekannt")
+if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} describe --always --dirty --abbrev=7
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        OUTPUT_VARIABLE CUBE_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    # Nach jedem Commit, Zweigwechsel oder git add neu konfigurieren,
+    # damit die Kennung nie veraltet.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/.git/HEAD"
+        "${CMAKE_SOURCE_DIR}/.git/index")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/.git/logs/HEAD")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${CMAKE_SOURCE_DIR}/.git/logs/HEAD")
+    endif()
+endif()
+
+if(CUBE_MODUS STREQUAL "nodetest")
+    set(CUBE_BUILD_INFO "modus=nodetest dut=${CUBE_NODETEST}")
+elseif(CUBE_MODUS STREQUAL "workload")
+    if(CUBE_WL_ECUBE_ONLY)
+        set(_route e-cube)
+    elseif(CUBE_WL_BALANCED_ONLY)
+        set(_route ausgeglichen)
+    else()
+        set(_route beide)
+    endif()
+    set(CUBE_BUILD_INFO
+        "modus=workload ziele=${CUBE_WL_TARGETS} route=${_route} rot=${CUBE_WL_ROT}")
+else()
+    set(CUBE_BUILD_INFO "modus=bench")
+endif()
+message(STATUS "Firmware-Kennung: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
+
 # Gemeinsamer Rahmen jeder Firmware: Modusdatei, gemeinsame Header,
 # Parameter des Modus und die Debug-Ausgabe.
 function(cube_firmware target)
@@ -111,6 +156,10 @@ function(cube_firmware target)
 
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/common)
+
+    target_compile_definitions(${target} PRIVATE
+        CUBE_COMMIT="${CUBE_COMMIT}"
+        CUBE_BUILD_INFO="${CUBE_BUILD_INFO}")
 
     if(CUBE_MODUS STREQUAL "nodetest")
         target_compile_definitions(${target} PRIVATE NT_DUT=${CUBE_NT_DUT}u)

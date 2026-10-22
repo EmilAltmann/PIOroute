@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cubelog import ROOT, adr, felder, protokoll  # noqa: E402
+from cubelog import ROOT, adr, felder, protokoll, versionstext  # noqa: E402
 
 T = list(range(1, 15))
 
@@ -118,6 +118,7 @@ def main():
         print("=" * 78)
         print(f"{verz}")
         print(f"{len(slots)} Slots ausgewertet, {fehler} fehlerhaft")
+        print("\n".join(versionstext(verz)))
         print("=" * 78)
         for route in sorted(anfragen):
             print(f"\nRouting {route}: {n_slots[route]} Slots")
