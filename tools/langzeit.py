@@ -155,6 +155,7 @@ class Board:
         self.fd = None
         self.buf = b""
         self.letzte_daten = 0.0
+        self.geoeffnet = 0.0
         self.roh = open(rohverz / f"{addr}.log", "a", buffering=1)
         self.fehlt_in_folge = 0
         self.fehl_resets = 0
@@ -200,6 +201,7 @@ class Board:
             return False
         self.fd, self.buf = fd, b""
         self.letzte_daten = time.monotonic()
+        self.geoeffnet = time.monotonic()
         return True
 
     def schliessen(self):
@@ -421,6 +423,13 @@ class Langzeit:
             return
 
         if z.startswith("PIO cube "):
+            # Kurz nach dem Oeffnen des Anschlusses ist eine Startmeldung
+            # kein Absturz: Sie stammt vom letzten Reset und kam nur spaet
+            # an, weil der Anschluss belegt war (beobachtet bei 0010,
+            # 13 s nach dem Reset). Ein echter Absturz faellt vorher auf,
+            # weil das Board dabei vom USB verschwindet (verloren()).
+            if t - b.geoeffnet < 3.0:
+                return
             if seit_reset > ERWARTET_S:
                 if b.addr == QUELLE:
                     self.ereignis("Quelle unerwartet neu gestartet")
