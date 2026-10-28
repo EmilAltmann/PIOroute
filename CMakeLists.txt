@@ -109,12 +109,14 @@ message(STATUS "Test mode: ${CUBE_MODE}")
 # Every firmware writes it as a line "VERSION ..." into its log. So
 # every measurement can be assigned to a state of the code, and the
 # tools notice when not all boards carry the same one. "-dirty" means:
-# built with uncommitted changes.
+# built with uncommitted changes. Tags are ignored (--exclude), so the
+# identification is always the plain commit hash.
 find_package(Git QUIET)
 set(CUBE_COMMIT "unknown")
 if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     execute_process(
         COMMAND ${GIT_EXECUTABLE} describe --always --dirty --abbrev=7
+                --exclude=*
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         OUTPUT_VARIABLE CUBE_COMMIT
         OUTPUT_STRIP_TRAILING_WHITESPACE
