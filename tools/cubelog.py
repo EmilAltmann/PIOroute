@@ -1,15 +1,16 @@
-"""Gemeinsame Bausteine der Werkzeuge in tools/.
+"""Shared building blocks of the tools in tools/.
 
-Verwendung::
+Usage::
 
-    from cubelog import ROOT, konst, adr, liste, felder, protokoll
+    from cubelog import ROOT, const, addr, numbers, fields, log_lines
 
-- Projektpfade
-- Konstanten aus den Headern in common/ (eine Quelle der Wahrheit)
-- Zuordnung Adresse -> Seriennummer / USB-Port (tools/*.map)
-- Protokollzeilen der Boards lesen und in Felder zerlegen
+- project paths
+- constants from the headers in common/ (one source of truth)
+- mapping address -> serial number / USB port (tools/*.map)
+- reading the boards' log lines and splitting them into fields
+- reading logs written by the earlier German firmware and tools
 
-Nur Standardbibliothek.
+Standard library only.
 """
 
 import re
@@ -18,240 +19,290 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "common"
 TOOLS = ROOT / "tools"
-MESSUNGEN = ROOT / "messungen"
+MEASUREMENTS = ROOT / "measurements"
 BUILD = ROOT / "build"
 
-QUELLE, SENKE = "0000", "1111"
+SOURCE, SINK = "0000", "1111"
 TRANSIT = [format(x, "04b") for x in range(1, 15)]
-ALLE = [QUELLE] + TRANSIT + [SENKE]
+ALL = [SOURCE] + TRANSIT + [SINK]
 
 
-def adr(x):
-    """Adresse als vier Ziffern.
+def addr(x):
+    """Address as four digits.
 
     Args:
-        x: Adresse 0..15.
+        x: Address 0..15.
 
     Returns:
-        Text wie '0110' fuer 6.
+        Text like '0110' for 6.
     """
     return format(x, "04b")
 
 
-def konst(datei, name):
-    """Ganzzahlige Konstante aus einem Header in common/ lesen.
+def const(file, name):
+    """Read an integer constant from a header in common/.
 
     Args:
-        datei: Dateiname in common/, z.B. 'slot.h'.
-        name: Name des #define.
+        file: File name in common/, e.g. 'slot.h'.
+        name: Name of the #define.
 
     Returns:
-        Wert als int.
+        Value as int.
 
     Raises:
-        KeyError: Die Konstante steht nicht in der Datei.
+        KeyError: The constant is not in the file.
     """
-    text = (COMMON / datei).read_text()
+    text = (COMMON / file).read_text()
     m = re.search(rf"^#define {name}\s+(\d+)u?\b", text, re.M)
     if not m:
-        raise KeyError(f"{name} nicht in common/{datei}")
+        raise KeyError(f"{name} not in common/{file}")
     return int(m.group(1))
 
 
 # ------------------------------------------------------------
-# Zeitplan (common/slot.h)
+# Schedule (common/slot.h)
 # ------------------------------------------------------------
 
-SLOT_MS = konst("slot.h", "SLOT_MS")
-SLOT_START_MS = konst("slot.h", "SLOT_START_MS")
-SLOT_GUARD_MS = konst("slot.h", "SLOT_GUARD_MS")
-SLOT_EPOCH_MS = konst("slot.h", "SLOT_EPOCH_MS")
+SLOT_MS = const("slot.h", "SLOT_MS")
+SLOT_START_MS = const("slot.h", "SLOT_START_MS")
+SLOT_GUARD_MS = const("slot.h", "SLOT_GUARD_MS")
+SLOT_EPOCH_MS = const("slot.h", "SLOT_EPOCH_MS")
 SLOT_SEND_MS = SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS
 
 
 # ------------------------------------------------------------
-# Zuordnung Adresse -> Board
+# Mapping address -> board
 # ------------------------------------------------------------
 
 def _map(name):
-    """Zuordnungsdatei in tools/ lesen.
+    """Read a mapping file in tools/.
 
-    Je Zeile 'Adresse Wert'; Zeilen mit '#' am Anfang werden uebergangen.
+    One 'address value' per line; lines starting with '#' are skipped.
 
     Args:
-        name: Dateiname in tools/, z.B. 'boards.map'.
+        name: File name in tools/, e.g. 'boards.map'.
 
     Returns:
-        Dict Adresse -> Wert; leer, wenn die Datei fehlt.
+        Dict address -> value; empty if the file is missing.
     """
-    pfad = TOOLS / name
-    if not pfad.exists():
+    path = TOOLS / name
+    if not path.exists():
         return {}
-    eintraege = {}
-    for zeile in pfad.read_text().splitlines():
-        teile = zeile.split()
-        if len(teile) >= 2 and not teile[0].startswith("#"):
-            eintraege[teile[0]] = teile[1]
-    return eintraege
+    entries = {}
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and not parts[0].startswith("#"):
+            entries[parts[0]] = parts[1]
+    return entries
 
 
-def seriennummern():
-    """Zuordnung Adresse -> Flash-Seriennummer (tools/boards.map).
+def serials():
+    """Mapping address -> flash serial number (tools/boards.map).
 
     Returns:
-        Dict, z.B. {'0000': 'E66368...', ...}; leer ohne boards.map.
+        Dict, e.g. {'0000': 'E66368...', ...}; empty without boards.map.
     """
     return _map("boards.map")
 
 
 def ports():
-    """Zuordnung Adresse -> USB-Port als sysfs-Pfad (tools/ports.map).
+    """Mapping address -> USB port as a sysfs path (tools/ports.map).
 
     Returns:
-        Dict, z.B. {'0000': '1-2.3', ...}; leer ohne ports.map.
+        Dict, e.g. {'0000': '1-2.3', ...}; empty without ports.map.
     """
     return _map("ports.map")
 
 
 # ------------------------------------------------------------
-# Protokollzeilen
+# Logs of the earlier German firmware and tools
 # ------------------------------------------------------------
 
-# schluessel=wert; Werte duerfen Listen (1,2,3), Wege (0000>0001),
-# Paare (3:17) und Vorzeichen enthalten.
-FELD = re.compile(r"(\w+)=([-\w>,.:]+)")
+# Field names of the German firmware -> English. Applied by fields(),
+# so every analysis reads old and new logs alike.
+OLD_KEYS = {
+    "durchlauf": "pass", "von": "from", "nach": "to", "weg": "path",
+    "empfangen": "received", "gesendet": "sent", "luecken": "gaps",
+    "erste": "first", "stau": "full", "takte": "loops", "knoten": "node",
+    "kennungen": "markers", "eingaenge": "inputs",
+    "ziele_maske": "target_mask", "angebot": "offered",
+    "rueckstand_us": "backlog_us", "ziele": "targets",
+    "anfragen": "requests", "antworten": "responses",
+    "verworfen": "dropped", "offen": "open", "warte_mittel": "wait_mean",
+    "warte_max": "wait_max", "schlange_max": "queue_max",
+    "fremd": "stray",
+    "fremde_ziele": "stray_targets", "erster_fehler_us": "first_error_us",
+    "wort": "word", "pc_fehler": "pc_error", "pc_ende": "pc_end",
+    "summe": "total", "lokal": "local", "einspeisen": "inject",
+    "eingespeist": "injected", "einspeise_stau": "inject_full",
+    "modus": "mode",
+}
 
-# Rohprotokolle von langzeit.py tragen vorn "E<epoche> <datum> <zeit> ".
-_LZ_PREFIX = re.compile(r"^E(\d+) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+# Field values of the German firmware -> English.
+OLD_VALUES = {"ausgeglichen": "balanced", "beide": "both", "alle": "all"}
+
+# Restart marker of the source after a cube reset; before it the
+# clocks of the boards do not run in sync.
+RESTART = ("=== Single-path benchmark restarted", "=== Workload restarted",
+           "=== Node test restarted",
+           # German firmware
+           "=== Einzelpfad-Benchmark neu gestartet",
+           "=== Lastbetrieb neu gestartet", "=== Knotentest neu gestartet")
+
+# Start banner of a test mode on the source (after its own boot).
+MODE_BANNER = ("=== Single-path benchmark", "=== Workload", "=== Node test",
+               # German firmware
+               "=== Einzelpfad", "=== Lastbetrieb", "=== Knotentest")
+
+# Boot banner of every board ("PIO cube source (node 0000)" ...).
+BOOT_BANNER = "PIO cube "
 
 
-def felder(zeile):
-    """Eine Protokollzeile in ihre schluessel=wert-Felder zerlegen.
+# ------------------------------------------------------------
+# Log lines
+# ------------------------------------------------------------
+
+# key=value; values may contain lists (1,2,3), routes (0000>0001),
+# pairs (3:17) and signs.
+FIELD = re.compile(r"(\w+)=([-\w>,.:]+)")
+
+# Raw logs of longrun.py carry "E<epoch> <date> <time> " in front.
+_LR_PREFIX = re.compile(r"^E(\d+) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+
+def fields(line):
+    """Split a log line into its key=value fields.
+
+    Field names and values of the earlier German firmware are
+    translated (OLD_KEYS, OLD_VALUES).
 
     Args:
-        zeile: z.B. 'WLTX slot=3 route=e-cube ...'.
+        line: e.g. 'WLTX slot=3 route=e-cube ...'.
 
     Returns:
-        Dict mit Textwerten, z.B. {'slot': '3', 'route': 'e-cube', ...}.
+        Dict with text values, e.g. {'slot': '3', 'route': 'e-cube', ...}.
     """
-    return dict(FELD.findall(zeile))
+    return {OLD_KEYS.get(k, k): OLD_VALUES.get(v, v)
+            for k, v in FIELD.findall(line)}
 
 
-def liste(wert):
-    """Kommagetrennte Zahlen in eine Liste wandeln.
+def numbers(value):
+    """Turn comma separated numbers into a list.
 
     Args:
-        wert: z.B. '1,2,3'.
+        value: e.g. '1,2,3'.
 
     Returns:
-        Liste von int, z.B. [1, 2, 3].
+        List of int, e.g. [1, 2, 3].
     """
-    return [int(v) for v in wert.split(",") if v]
+    return [int(v) for v in value.split(",") if v]
 
 
-def zeilen(datei):
-    """Zeilen eines Protokolls lesen.
+def lines(file):
+    """Read the lines of a log.
 
-    Rohprotokolle von langzeit.py tragen vorn 'E<epoche> <datum> <zeit> ';
-    dieser Vorspann wird abgetrennt.
+    Raw logs of longrun.py carry 'E<epoch> <date> <time> ' in front;
+    this prefix is split off.
 
     Args:
-        datei: Pfad der Protokolldatei.
+        file: Path of the log file.
 
     Yields:
-        Paare (epoche, zeile); epoche ist None, wenn die Zeile keinen
-        Vorspann von langzeit.py hat.
+        Pairs (epoch, line); epoch is None if the line has no prefix
+        from longrun.py.
     """
-    for roh in Path(datei).read_text(errors="replace").splitlines():
-        m = _LZ_PREFIX.match(roh)
+    for raw in Path(file).read_text(errors="replace").splitlines():
+        m = _LR_PREFIX.match(raw)
         if m:
-            yield int(m.group(1)), roh[m.end():].strip()
+            yield int(m.group(1)), raw[m.end():].strip()
         else:
-            yield None, roh.strip()
+            yield None, raw.strip()
 
 
-def protokoll(verz, praefixe=None):
-    """Alle Protokollzeilen eines Messverzeichnisses lesen.
+def log_lines(directory, prefixes=None):
+    """Read all log lines of a measurement directory.
 
-    Gesucht wird in <verz>/*.log und, fuer Laeufe von langzeit.py, in
-    <verz>/roh/*.log.
+    Searched are <directory>/*.log and, for runs of longrun.py,
+    <directory>/raw/*.log (roh/*.log for runs of the German version).
 
     Args:
-        verz: Messverzeichnis.
-        praefixe: Tupel von Zeilenanfaengen; nur passende Zeilen werden
-            geliefert. None liefert alle.
+        directory: Measurement directory.
+        prefixes: Tuple of line beginnings; only matching lines are
+            returned. None returns all.
 
     Yields:
-        Tripel (board, epoche, zeile); board ist der Dateiname ohne
-        Endung (Adresse), epoche wie bei zeilen().
+        Triples (board, epoch, line); board is the file name without
+        extension (address), epoch as in lines().
     """
-    verz = Path(verz)
-    dateien = sorted(verz.glob("*.log")) + sorted((verz / "roh").glob("*.log"))
-    for datei in dateien:
-        for epoche, zeile in zeilen(datei):
-            if praefixe and not zeile.startswith(praefixe):
+    directory = Path(directory)
+    files = sorted(directory.glob("*.log"))
+    for sub in ("raw", "roh"):
+        files += sorted((directory / sub).glob("*.log"))
+    for file in files:
+        for epoch, line in lines(file):
+            if prefixes and not line.startswith(prefixes):
                 continue
-            yield datei.stem, epoche, zeile
+            yield file.stem, epoch, line
 
 
 # ------------------------------------------------------------
-# Firmware-Kennung (Zeilen "VERSION ...")
+# Firmware identification (lines "VERSION ...")
 # ------------------------------------------------------------
 
-def kennung(f):
-    """Firmware-Kennung aus den Feldern einer VERSION-Zeile.
+def build_id(f):
+    """Firmware identification from the fields of a VERSION line.
 
     Args:
-        f: Felder der Zeile (felder()).
+        f: Fields of the line (fields()).
 
     Returns:
-        Text wie 'commit=1ea0af9 modus=workload ziele=0x7FFE ...', ohne
-        die Adresse des Boards.
+        Text like 'commit=1ea0af9 mode=workload targets=0x7FFE ...',
+        without the address of the board.
     """
-    return " ".join(f"{k}={v}" for k, v in f.items() if k != "knoten")
+    return " ".join(f"{k}={v}" for k, v in f.items() if k != "node")
 
 
-def versionen(verz):
-    """Firmware-Kennungen aller Boards eines Messverzeichnisses.
+def versions(directory):
+    """Firmware identifications of all boards of a measurement directory.
 
-    Je Board gilt die zuletzt gemeldete Kennung.
+    For each board the last reported identification applies.
 
     Args:
-        verz: Messverzeichnis.
+        directory: Measurement directory.
 
     Returns:
-        Dict Adresse -> Kennung (kennung()).
+        Dict address -> identification (build_id()).
     """
-    gefunden = {}
-    for _, _, zeile in protokoll(verz, ("VERSION ",)):
-        f = felder(zeile)
-        if "knoten" in f:
-            gefunden[f["knoten"]] = kennung(f)
-    return gefunden
+    found = {}
+    for _, _, line in log_lines(directory, ("VERSION ",)):
+        f = fields(line)
+        if "node" in f:
+            found[f["node"]] = build_id(f)
+    return found
 
 
-def versionstext(verz):
-    """Zusammenfassung der Firmware-Kennungen fuer eine Auswertung.
+def version_text(directory):
+    """Summary of the firmware identifications for an analysis.
 
     Args:
-        verz: Messverzeichnis.
+        directory: Measurement directory.
 
     Returns:
-        Liste von Textzeilen: die gemeinsame Kennung, oder je Kennung
-        die Boards, die sie melden, mit Warnung.
+        List of text lines: the common identification, or per
+        identification the boards reporting it, with a warning.
     """
-    v = versionen(verz)
+    v = versions(directory)
     if not v:
-        return ["Firmware: keine VERSION-Zeilen (aeltere Firmware ohne Kennung)"]
-    gruppen = {}
+        return ["Firmware: no VERSION lines (older firmware without identification)"]
+    groups = {}
     for a, k in sorted(v.items()):
-        gruppen.setdefault(k, []).append(a)
-    if len(gruppen) == 1:
-        k, boards = next(iter(gruppen.items()))
-        fehlt = sorted(set(ALLE) - set(boards))
-        zeile = f"Firmware: {k} ({len(boards)} Boards"
-        return [zeile + (f", ohne Meldung: {' '.join(fehlt)})" if fehlt else ")")]
-    zeilen_ = ["WARNUNG: Die Boards tragen verschiedene Firmware:"]
-    for k, boards in gruppen.items():
-        zeilen_.append(f"  {k}: {' '.join(boards)}")
-    return zeilen_
+        groups.setdefault(k, []).append(a)
+    if len(groups) == 1:
+        k, boards = next(iter(groups.items()))
+        missing = sorted(set(ALL) - set(boards))
+        line = f"Firmware: {k} ({len(boards)} boards"
+        return [line + (f", not reporting: {' '.join(missing)})" if missing else ")")]
+    out = ["WARNING: the boards carry different firmware:"]
+    for k, boards in groups.items():
+        out.append(f"  {k}: {' '.join(boards)}")
+    return out

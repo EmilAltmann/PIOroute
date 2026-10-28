@@ -1,6 +1,6 @@
 add_executable(cube_sink
     main.c
-    senke.c
+    sink_hw.c
 )
 
 target_compile_definitions(cube_sink PRIVATE

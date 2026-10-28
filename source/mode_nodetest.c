@@ -7,94 +7,93 @@
 #include "slot.h"
 #include "workload.h"
 #include "nodetest.h"
-#include "bericht.h"
-#include "quelle.h"
+#include "report.h"
+#include "source_hw.h"
 
 /**
- * @file source/modus_nodetest.c
- * @brief Knotentest, Quellseite: je Eingang des Pruefling ein Zubringerstrom.
+ * @file source/mode_nodetest.c
+ * @brief Node test, source side: one feed stream per input of the DUT.
  *
  * ============================================================
- * Knotentest -- Quelle befeuert alle Eingaenge des Pruefling
+ * Node test -- source fires at all inputs of the DUT
  * ============================================================
  *
- * Je aktivem Eingang ein Zubringer auf einem eigenen Quell-Link.
- * Die Schleife bedient die Zubringer reihum und blockiert nie: Ist
- * eine FIFO voll, kommt der naechste dran. So staut ein langsamer
- * Eingang die anderen nicht, und X bekommt wirklich auf allen
- * Eingaengen gleichzeitig Last.
+ * One feed per active input, each on its own source link. The loop
+ * serves the feeds in turn and never blocks: if a FIFO is full, the
+ * next one gets its turn. So a slow input does not hold up the
+ * others, and X really gets load on all inputs at the same time.
  */
 
 /**
- * @brief Slotbericht der Quelle, von Kern 0 an Kern 1.
+ * @brief Slot report of the source, from core 0 to core 1.
  */
 typedef struct {
-    uint16_t slot;                /**< Slot im Durchlauf */
-    uint16_t pass;                /**< Durchlauf seit dem Reset */
-    uint32_t full;              /**< wie oft eine Sende-FIFO voll war */
-    uint32_t sent[NT_STREAMS];  /**< gesendet je Strom */
-} bericht_t;
+    uint16_t slot;                /**< slot in the pass */
+    uint16_t pass;                /**< pass since the reset */
+    uint32_t full;                /**< how often a send FIFO was full */
+    uint32_t sent[NT_STREAMS];    /**< sent per stream */
+} report_t;
 
-static bericht_t         bericht;     /**< Ablage des letzten Slotberichts */
-static volatile uint32_t bericht_nr;  /**< Nummer des letzten Berichts */
+static report_t          report;      /**< storage of the latest slot report */
+static volatile uint32_t report_seq;  /**< number of the latest report */
 
 /**
- * @brief Kern 1: Slotberichte ausgeben, Neustartmarken setzen, Konsole lesen.
+ * @brief Core 1: print slot reports, set restart markers, read the console.
  */
-static void kern1(void)
+static void core1_main(void)
 {
-    uint32_t gesehen = 0;
-    uint32_t berichte = 0;
+    uint32_t seen    = 0;
+    uint32_t reports = 0;
     uint32_t resets  = 0;
 
     while (true) {
-        if (quelle_resets() != resets) {
-            resets = quelle_resets();
-            berichte = 0;
-            printf("=== Knotentest neu gestartet (Reset %lu) ===\n",
+        if (source_resets() != resets) {
+            resets  = source_resets();
+            reports = 0;
+            printf("=== Node test restarted (reset %lu) ===\n",
                    (unsigned long) resets);
         }
 
-        if (BERICHT_NEU(bericht_nr, gesehen)) {
-            version_melden(&berichte, "0000");
+        if (REPORT_NEW(report_seq, seen)) {
+            version_report(&reports, "0000");
 
-            const bericht_t b = bericht;
+            const report_t r = report;
             nt_cfg_t c;
             char dut[8], msk[8];
 
-            nt_cfg_at(b.slot, &c);
+            nt_cfg_at(r.slot, &c);
             addr_str(c.dut, dut);
             addr_str(c.inmask, msk);
 
-            printf("NTTX slot=%u durchlauf=%u dut=%s eingaenge=%s "
-                   "lokal=%u einspeisen=%u stau=%lu s=",
-                   (unsigned) b.slot, (unsigned) b.pass,
+            printf("NTTX slot=%u pass=%u dut=%s inputs=%s "
+                   "local=%u inject=%u full=%lu s=",
+                   (unsigned) r.slot, (unsigned) r.pass,
                    dut, msk, (unsigned) c.local_pct, (unsigned) c.inject,
-                   (unsigned long) b.full);
+                   (unsigned long) r.full);
 
             bool first = true;
             for (uint i = 0; i < NT_STREAMS; ++i) {
-                if (b.sent[i]) {
+                if (r.sent[i]) {
                     printf("%s%u:%lu", first ? "" : ",", i,
-                           (unsigned long) b.sent[i]);
+                           (unsigned long) r.sent[i]);
                     first = false;
                 }
             }
             printf("\n");
         }
 
-        quelle_konsole();
+        source_console();
         tight_loop_contents();
     }
 }
 
-void modus_lauf(void)
+void mode_run(void)
 {
     const uint total = nt_slots();
 
-    /* Je Zubringer (hoechstens drei). */
-    uint     f_in[CUBE_DIMENSIONS];         /* Eingangsdimension bei X */
-    uint     f_link[CUBE_DIMENSIONS];       /* Quell-Link */
+    /* Per feed (at most three). */
+    uint     f_in[CUBE_DIMENSIONS];         /* input dimension at X */
+    uint     f_link[CUBE_DIMENSIONS];       /* source link */
     uint32_t f_tpl_local[CUBE_DIMENSIONS];
     uint     f_sh_local[CUBE_DIMENSIONS];
     uint32_t f_tpl_fwd[CUBE_DIMENSIONS][CUBE_DIMENSIONS];
@@ -110,40 +109,40 @@ void modus_lauf(void)
 
     slot_pos_t now;
     slot_win_t win;
-    bericht_t  st = { 0 };
+    report_t   st = { 0 };
     nt_cfg_t   cfg;
     int32_t    cur = -2;
 
     printf("\n");
-    printf("=== Knotentest ===\n");
-    printf("Pruefling %s, %u Slots je Durchlauf (%u s).\n",
-           NT_DUT ? "fest" : "alle vierzehn nacheinander",
+    printf("=== Node test ===\n");
+    printf("DUT %s, %u slots per pass (%u s).\n",
+           NT_DUT ? "fixed" : "all fourteen in turn",
            total, total * SLOT_MS / 1000u);
-    printf("'r' setzt den Wuerfel zurueck.\n");
+    printf("'r' resets the cube.\n");
 
-    uint64_t t0 = quelle_reset();
+    uint64_t t0 = source_reset();
     slot_window(t0, -1, &win);
 
-    multicore_launch_core1(kern1);
+    multicore_launch_core1(core1_main);
 
     while (true) {
         const uint64_t t = time_us_64();
 
-        if (t >= win.end || quelle_reset_angefordert) {
-            if (quelle_reset_abholen()) {
-                t0  = quelle_reset();
+        if (t >= win.end || source_reset_requested) {
+            if (source_take_reset_request()) {
+                t0  = source_reset();
                 cur = -2;
             }
 
             if (cur >= 0) {
-                BERICHT_ABLEGEN(bericht, bericht_nr, st);
+                REPORT_PUBLISH(report, report_seq, st);
             }
 
             slot_pos(time_us_64() - t0, total, &now);
-            quelle_rearm();
+            source_rearm();
 
             cur    = now.global;
-            st     = (bericht_t) { .slot = now.slot, .pass = now.pass };
+            st     = (report_t) { .slot = now.slot, .pass = now.pass };
             nfeeds = 0;
             for (uint i = 0; i < NT_STREAMS; ++i) {
                 seq[i] = 0;
@@ -196,15 +195,14 @@ void modus_lauf(void)
         for (uint f = 0; f < nfeeds; ++f) {
             const uint link = f_link[f];
 
-            if (!quelle_link_frei(link)) {
+            if (!source_link_free(link)) {
                 st.full++;
                 continue;
             }
 
             /*
-             * Lokalanteil gleichmaessig verteilt: Bei 50 % wechseln
-             * lokal und weiter einander ab, statt in Bloecken zu
-             * kommen.
+             * Local share spread evenly: at 50 % local and forward
+             * alternate instead of coming in blocks.
              */
             uint32_t word;
             uint stream;
@@ -225,7 +223,7 @@ void modus_lauf(void)
                         << (TOKEN_BITS * CUBE_DIMENSIONS));
             }
 
-            quelle_senden(link, word);
+            source_send(link, word);
 
             seq[stream]++;
             st.sent[stream]++;

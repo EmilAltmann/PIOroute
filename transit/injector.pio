@@ -2,67 +2,65 @@
 .side_set 1 opt
 
 ; ============================================================
-; Lokale Einspeisung -- der Weg der CPU ins Netz.
+; Local injection -- the CPU's way into the network.
 ;
-; Aus Sicht des Routers ist der Einspeiser nichts anderes als eine
-; weitere Eingangsstufe: Er nimmt am Token-Ring teil und schiebt
-; sein Paket ueber denselben internen Link. Nur die Quelle des
-; Pakets ist eine andere -- die TX-FIFO statt eines Links.
-;
-; ------------------------------------------------------------
-; Nur ein Vorspann, kein eigenes Relay
-; ------------------------------------------------------------
-;
-; Das Herausschieben auf den internen Link ist Bit fuer Bit
-; dasselbe wie in der Eingangsstufe. Da PIO-Instruktionsspeicher
-; blockweise geteilt wird, springt der Einspeiser einfach in deren
-; Relay-Teil, statt ihn zu verdoppeln -- die zwoelf Instruktionen
-; waeren sonst nicht unterzubringen.
-;
-; Das Sprungziel steht erst zur Laufzeit fest und wird von der CPU
-; in die letzte Instruktion gepatcht. Ebenso wird der Wrap dieser
-; SM auf das Ende des gemeinsamen Relays gelegt, damit sie danach
-; wieder hier oben landet und nicht in der Eingangsstufe.
+; From the router's point of view the injector is nothing but
+; another input stage: it takes part in the token ring and shifts
+; its packet over the same internal link. Only the source of the
+; packet is different -- the TX FIFO instead of a link.
 ;
 ; ------------------------------------------------------------
-; Warum MOV X, STATUS und nicht einfach PULL
+; Only a prologue, no relay of its own
 ; ------------------------------------------------------------
 ;
-; Wer den Token haelt, darf auf nichts blockieren, das ausserhalb
-; des Rings liegt. Ein PULL BLOCK auf eine leere FIFO wuerde den
-; Token genau so lange festhalten, wie die CPU nichts einspeist --
-; der Knoten fiele dabei komplett aus.
+; Shifting out onto the internal link is bit for bit the same as in
+; the input stage. Since PIO instruction memory is shared per block,
+; the injector simply jumps into the stage's relay part instead of
+; duplicating it -- otherwise the twelve instructions would not fit.
 ;
-; MOV X, STATUS liefert mit STATUS_TX_LESSTHAN 1 alles Einsen,
-; solange die FIFO leer ist. Damit laesst sich "habe ich Arbeit?"
-; pruefen statt darauf zu warten -- dasselbe Muster wie JMP PIN
-; auf SELECT bei der Eingangsstufe.
+; The jump target is only known at run time and is patched into the
+; last instruction by the CPU. Likewise, the wrap of this SM is set
+; to the end of the shared relay, so that it lands back up here
+; afterwards and not in the input stage.
 ;
-; Ein ungefuetterter Einspeiser verhaelt sich dadurch exakt wie ein
-; reiner Token-Weiterreicher. Freie Ring-Plaetze bekommen deshalb
-; ebenfalls dieses Programm; ein eigenes Weiterreicher-Programm
-; braucht es nicht mehr.
+; ------------------------------------------------------------
+; Why MOV X, STATUS and not simply PULL
+; ------------------------------------------------------------
 ;
-; Belegt 7 von 32 Instruktionen in PIO0.
+; Whoever holds the token must not block on anything outside the
+; ring. A PULL BLOCK on an empty FIFO would hold the token for
+; exactly as long as the CPU does not inject anything -- the node
+; would drop out completely.
+;
+; MOV X, STATUS with STATUS_TX_LESSTHAN 1 gives all ones as long as
+; the FIFO is empty. That allows checking "do I have work?" instead
+; of waiting for it -- the same pattern as JMP PIN on SELECT in the
+; input stage.
+;
+; An injector that is not fed thus behaves exactly like a plain
+; token passer. Free ring slots therefore get this program too; a
+; separate passer program is no longer needed.
+;
+; Uses 7 of 32 instructions in PIO0.
 ; ============================================================
 
 .wrap_target
 token_wait:
     wait 1 irq 0 rel
 
-    ; FIFO leer? Dann ist X alles Einsen.
+    ; FIFO empty? Then X is all ones.
     mov x, status
     jmp !x have_packet
 
-    ; Nichts zu tun -- Token sofort weiterreichen.
+    ; Nothing to do -- pass the token on immediately.
     irq set 1 rel
     jmp token_wait
 
 have_packet:
-    ; Paket aus der CPU-FIFO in den OSR.
+    ; Packet from the CPU FIFO into the OSR.
     pull block
 
-    ; In den gemeinsamen Relay-Teil der Eingangsstufe. Das Ziel
-    ; patcht die CPU vor dem Laden.
+    ; Into the shared relay part of the input stage. The CPU patches
+    ; the target before loading.
     jmp 0
 .wrap

@@ -1,28 +1,28 @@
 #!/bin/bash
 # ============================================================
-# Werkzeug fuer den Wuerfel: auflisten, lesen, flashen
+# Tool for the cube: list, read, flash
 # ============================================================
 #
-# Jedes Board traegt zwei unabhaengige Kennzeichen:
+# Every board carries two independent identifiers:
 #
-#   Produktstring   aus der Firmware, z.B. Cube_Transit_1010
-#                   -> sagt, WELCHE Firmware drauf ist
-#   Seriennummer    aus der Flash-ID des Chips, unveraenderlich
-#                   -> sagt, WELCHES Board es physisch ist
+#   product string  from the firmware, e.g. Cube_Transit_1010
+#                   -> says WHICH firmware is on it
+#   serial number   from the chip's flash ID, unchangeable
+#                   -> says WHICH board it physically is
 #
-# Geflasht wird ueber tools/firmware.py: ausschliesslich ueber die
-# Seriennummer, und nur wenn der Produktstring zur Zieladresse passt.
-# Damit kann kein Board versehentlich die Firmware eines anderen
-# bekommen. Ist irgendwo die falsche Firmware drauf, greift die
-# Sicherung absichtlich -- dann braucht es "flash <adresse>
-# <seriennummer>", also eine bewusste Entscheidung.
+# Flashing goes through tools/firmware.py: exclusively by serial
+# number, and only if the product string matches the target address.
+# So no board can accidentally get another board's firmware. If the
+# wrong firmware is on a board somewhere, the safeguard kicks in on
+# purpose -- then it takes "flash <address> <serial>", i.e. a
+# deliberate decision.
 # ============================================================
 
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAP="$ROOT/tools/boards.map"
 
-# Alle angeschlossenen Wuerfel-Boards: adresse seriennummer tty
+# All connected cube boards: address serial tty
 inventory() {
     local link name addr ser
     for link in /dev/serial/by-id/usb-Raspberry_Pi_Cube_*; do
@@ -42,21 +42,21 @@ inventory() {
 
 cmd_list() {
     local addr ser tty known n=0
-    printf "%-8s %-18s %-14s %s\n" ADRESSE SERIENNUMMER GERAET HINWEIS
+    printf "%-8s %-18s %-14s %s\n" ADDRESS SERIAL DEVICE NOTE
     while read -r addr ser tty; do
         n=$((n + 1))
         known="$(grep " $ser\$" "$MAP" 2>/dev/null | cut -d' ' -f1)"
         note="-"
         if [ -z "$known" ]; then
-            note="neu, wird vermerkt"
+            note="new, recorded"
             echo "$addr $ser" >> "$MAP"
         elif [ "$known" != "$addr" ]; then
-            note="!! meldete frueher $known"
+            note="!! used to report $known"
         fi
         printf "%-8s %-18s %-14s %s\n" "$addr" "$ser" "$tty" "$note"
     done < <(inventory)
     echo
-    echo "$n Board(s) angeschlossen, 16 gehoeren zum Wuerfel."
+    echo "$n board(s) connected, 16 belong to the cube."
 }
 
 cmd_read() {
@@ -68,30 +68,30 @@ cmd_read() {
             return 0
         fi
     done < <(inventory)
-    echo "Knoten $want haengt nicht an USB." >&2
+    echo "Node $want is not on USB." >&2
     return 1
 }
 
-# Flashen laeuft ueber tools/firmware.py, den einzigen Flash-Weg.
-# Mit Seriennummer: bewusst ein bestimmtes Board, auch wenn dessen
-# Produktname nicht zur Adresse passt.
+# Flashing goes through tools/firmware.py, the only way to flash.
+# With a serial number: deliberately one particular board, even if
+# its product name does not match the address.
 cmd_flash() {
     local want="$1" forced="${2:-}"
     if [ -n "$forced" ]; then
-        echo "ACHTUNG: erzwungen auf Seriennummer $forced"
-        python3 "$ROOT/tools/firmware.py" flashen --ser "$forced" --erzwingen "$want"
+        echo "WARNING: forced onto serial number $forced"
+        python3 "$ROOT/tools/firmware.py" flash --ser "$forced" --force "$want"
     else
-        python3 "$ROOT/tools/firmware.py" flashen "$want"
+        python3 "$ROOT/tools/firmware.py" flash "$want"
     fi
 }
 
 cmd_reset() {
     local tty
     tty="$(inventory | awk '$1=="0000"{print $3}')"
-    [ -n "$tty" ] || { echo "Quelle haengt nicht an USB." >&2; return 1; }
+    [ -n "$tty" ] || { echo "Source is not on USB." >&2; return 1; }
     stty -F "$tty" raw -echo 115200 2>/dev/null
     printf 'r' > "$tty"
-    echo "Wuerfel-Reset ausgeloest (Slot 0 beginnt nach 8 s)."
+    echo "Cube reset triggered (slot 0 begins after 8 s)."
 }
 
 case "${1:-list}" in
@@ -99,5 +99,5 @@ case "${1:-list}" in
     read)  shift; cmd_read "$@" ;;
     flash) shift; cmd_flash "$@" ;;
     reset) cmd_reset ;;
-    *) echo "Aufruf: cube {list | read <adr> [sek] | flash <adr> [ser] | reset}" >&2 ;;
+    *) echo "Usage: cube {list | read <addr> [secs] | flash <addr> [ser] | reset}" >&2 ;;
 esac

@@ -1,26 +1,25 @@
 #!/bin/bash
 # ============================================================
-# Boards im BOOTSEL-Modus: auflisten, flashen, loeschen
+# Boards in BOOTSEL mode: list, flash, erase
 # ============================================================
 #
-# Im BOOTSEL-Modus gibt es keine Firmware und damit keinen
-# Produktstring. Auch die USB-Seriennummer des Boot-ROMs taugt nicht
-# zur Unterscheidung: Zwei verschiedene Boards haben dieselbe
-# gemeldet.
+# In BOOTSEL mode there is no firmware and therefore no product
+# string. The USB serial number of the boot ROM is no use for telling
+# boards apart either: two different boards reported the same one.
 #
-# Eindeutig bleibt der USB-PORT. tools/ports.map haelt fest, an
-# welchem Port welche Adresse haengt -- aufgenommen, solange die
-# Boards noch mit Firmware liefen und sich ueber ihre
-# Flash-Seriennummer zweifelsfrei auswiesen.
+# What stays unique is the USB PORT. tools/ports.map records which
+# address is attached to which port -- taken down while the boards
+# were still running firmware and identified themselves beyond doubt
+# by their flash serial number.
 #
-# Wird ein Board umgesteckt, stimmt die Zuordnung nicht mehr. Nach
-# dem Flashen prueft "cube list" deshalb wieder ueber die
-# Flash-Seriennummer und meldet jede Verwechslung.
+# If a board is plugged elsewhere, the mapping no longer holds. After
+# flashing, "cube list" therefore checks again by flash serial number
+# and reports every mix-up.
 #
 #   bootsel list
-#   bootsel flash <adresse> <datei.uf2>
-#   bootsel loeschen-alle            alle mit flash_nuke loeschen
-#   bootsel flash-alle               alle mit dem aktuellen Build
+#   bootsel flash <address> <file.uf2>
+#   bootsel erase-all                erase all with flash_nuke
+#   bootsel flash-all                all with the current build
 # ============================================================
 
 set -u
@@ -28,15 +27,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORTS="$ROOT/tools/ports.map"
 NUKE="$ROOT/tools/flash_nuke.uf2"
 
-# BOOTSEL-Geraet an einem Port?
+# BOOTSEL device on a port?
 is_bootsel() {
     local p="/sys/bus/usb/devices/$1"
     [ -f "$p/idProduct" ] && [ "$(cat "$p/idVendor"):$(cat "$p/idProduct")" = "2e8a:0003" ]
 }
 
-# Blockgeraet (Partition) des BOOTSEL-Laufwerks an einem Port.
-# Die Partition erscheint einen Moment nach dem Laufwerk selbst --
-# ohne sie scheitert das Einhaengen. Deshalb nur sie zurueckgeben.
+# Block device (partition) of the BOOTSEL drive on a port.
+# The partition appears a moment after the drive itself -- without
+# it mounting fails. So only return the partition.
 block_of() {
     local b
     b="$(ls -d /sys/bus/usb/devices/"$1"/"$1":1.0/host*/target*/*/block/* 2>/dev/null | head -1)"
@@ -48,7 +47,7 @@ block_of() {
 
 cmd_list() {
     local p a dev
-    printf "%-8s %-12s %-10s %s\n" ADRESSE PORT GERAET ZUSTAND
+    printf "%-8s %-12s %-10s %s\n" ADDRESS PORT DEVICE STATE
     while read -r a p; do
         if is_bootsel "$p"; then
             dev="$(block_of "$p")"
@@ -56,36 +55,36 @@ cmd_list() {
         elif [ -f "/sys/bus/usb/devices/$p/product" ]; then
             printf "%-8s %-12s %-10s %s\n" "$a" "$p" "-" "$(cat /sys/bus/usb/devices/$p/product)"
         else
-            printf "%-8s %-12s %-10s %s\n" "$a" "$p" "-" "nicht angeschlossen"
+            printf "%-8s %-12s %-10s %s\n" "$a" "$p" "-" "not connected"
         fi
     done < "$PORTS"
 }
 
-# Flashen laeuft ueber tools/firmware.py, den einzigen Flash-Weg. Er
-# ordnet BOOTSEL-Laufwerke ueber ports.map zu, flasht die Quelle
-# zuletzt und prueft danach Seriennummer und Produktnamen.
+# Flashing goes through tools/firmware.py, the only way to flash. It
+# assigns BOOTSEL drives via ports.map, flashes the source last and
+# checks serial number and product name afterwards.
 FIRMWARE="$ROOT/tools/firmware.py"
 
 cmd_flash() {
-    # Beliebiges Image: Produktnamen nicht pruefen.
-    python3 "$FIRMWARE" flashen --uf2 "$2" --erzwingen "$1"
+    # Any image: do not check the product name.
+    python3 "$FIRMWARE" flash --uf2 "$2" --force "$1"
 }
 
-cmd_loeschen_alle() {
-    [ -f "$NUKE" ] || { echo "Fehlt: $NUKE" >&2; return 1; }
-    python3 "$FIRMWARE" flashen --uf2 "$NUKE" alle
+cmd_erase_all() {
+    [ -f "$NUKE" ] || { echo "Missing: $NUKE" >&2; return 1; }
+    python3 "$FIRMWARE" flash --uf2 "$NUKE" all
 }
 
-cmd_flash_alle() {
-    python3 "$FIRMWARE" flashen alle
-    echo "Pruefung ueber die Flash-Seriennummern:"
+cmd_flash_all() {
+    python3 "$FIRMWARE" flash all
+    echo "Check by flash serial numbers:"
     "$ROOT/tools/cube" list
 }
 
 case "${1:-list}" in
-    list)            cmd_list ;;
-    flash)           shift; cmd_flash "$@" ;;
-    loeschen-alle)   cmd_loeschen_alle ;;
-    flash-alle)      cmd_flash_alle ;;
-    *) echo "Aufruf: bootsel {list | flash <adr> <uf2> | loeschen-alle | flash-alle}" >&2 ;;
+    list)        cmd_list ;;
+    flash)       shift; cmd_flash "$@" ;;
+    erase-all)   cmd_erase_all ;;
+    flash-all)   cmd_flash_all ;;
+    *) echo "Usage: bootsel {list | flash <addr> <uf2> | erase-all | flash-all}" >&2 ;;
 esac

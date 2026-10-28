@@ -8,128 +8,126 @@
 
 /**
  * @file workload.h
- * @brief Lastbetrieb: Laststufen, Routing-Strategien, kompakte Pakete.
+ * @brief Workload: load levels, routing strategies, compact packets.
  *
  * ============================================================
- * Lastbetrieb: Anfrage -> Antwort
+ * Workload: request -> response
  * ============================================================
  *
- * Ein verteiltes System im Kleinen. Die Quelle ist der Client: Sie
- * schickt Anfragen an zufaellig gewaehlte Transitknoten. Jeder
- * Knoten, der eine Anfrage bekommt, antwortet nach einer
- * zufaelligen Bearbeitungszeit an die Senke -- dem Sammler, wie
- * bei Scatter/Gather oder MapReduce.
+ * A distributed system in miniature. The source is the client: it
+ * sends requests to randomly chosen transit nodes. Every node that
+ * receives a request responds to the sink after a random processing
+ * time -- the collector, as in scatter/gather or MapReduce.
  *
- * Damit passiert endlich, wofuer die Einspeisung gebaut wurde:
- * Fuenfzehn Knoten senden GLEICHZEITIG. Antworten konkurrieren an
- * jedem Knoten mit durchlaufenden Anfragen und mit den Antworten
- * anderer Knoten um den internen Link -- echte Arbitrierung unter
- * Last statt eines einzelnen Stroms.
+ * So finally what injection was built for actually happens: fifteen
+ * nodes send AT THE SAME TIME. At every node, responses compete with
+ * passing requests and with the responses of other nodes for the
+ * internal link -- real arbitration under load instead of a single
+ * stream.
  *
- * Eine Eigenschaft des gerichteten Wuerfels macht die Rechnung
- * angenehm: Anfrage (0000 -> X, popcount(X) Hops) und Antwort
- * (X -> 1111, 4 - popcount(X) Hops) ergeben zusammen IMMER genau
- * vier Kanten. Jede Transaktion kostet das Netz gleich viel, egal
- * welchen Knoten sie trifft.
+ * One property of the directed cube makes the arithmetic pleasant:
+ * request (0000 -> X, popcount(X) hops) and response (X -> 1111,
+ * 4 - popcount(X) hops) together ALWAYS make exactly four edges.
+ * Every transaction costs the network the same, no matter which node
+ * it hits.
  *
  * ------------------------------------------------------------
- * Was gemessen wird
+ * What is measured
  * ------------------------------------------------------------
  *
- * Jeder Slot faehrt eine feste Angebotslast (Anfragen je Sekunde,
- * Poisson-verteilt) mit einer von zwei Routingstrategien. Ueber
- * alle Slots entsteht die klassische Kurve: getragene ueber
- * angebotener Last, und wo sie abknickt, sitzt der Engpass.
+ * Every slot runs a fixed offered load (requests per second, Poisson
+ * distributed) with one of two routing strategies. Across all slots
+ * the classic curve emerges: carried over offered load, and where it
+ * bends is the bottleneck.
  *
- * Dreifache Buchfuehrung je Knoten und Slot:
+ * Triple bookkeeping per node and slot:
  *
- *   Quelle   wie viele Anfragen an X gingen
- *   X        wie viele ankamen, wie viele beantwortet wurden
- *   Senke    wie viele Antworten von X ankamen
+ *   source   how many requests went to X
+ *   X        how many arrived, how many were answered
+ *   sink     how many responses from X arrived
  *
- * Die Antwort traegt die Sequenznummer der Anfrage zurueck. Eine
- * lueckenlose Folge an der Senke beweist damit den GANZEN
- * Rundweg, nicht nur die letzte Strecke.
+ * The response carries the sequence number of the request back. A
+ * gapless sequence at the sink thus proves the WHOLE round trip, not
+ * just the last leg.
  *
- * Gemessen wird ausserdem, wie lange eine faellige Antwort am
- * Knoten auf den Einspeiser warten musste. Das ist der Rueckstau
- * des Netzes, gesehen von dort, wo er entsteht -- und anders als
- * eine Ende-zu-Ende-Latenz braucht er keine Uhr eines anderen
- * Boards.
+ * Also measured is how long a due response had to wait at the node
+ * for the injector. That is the backlog of the network, seen from
+ * where it arises -- and unlike an end-to-end latency it needs no
+ * clock of another board.
  */
 
 /* ------------------------------------------------------------ */
-/* Slotplan                                                      */
+/* Slot plan                                                     */
 /* ------------------------------------------------------------ */
 
-/* Angebotene Last in Anfragen je Sekunde; 0 = so schnell es geht. */
-#define WL_LEVELS 12u                 /**< Anzahl der Laststufen */
+/* Offered load in requests per second; 0 = as fast as possible. */
+#define WL_LEVELS 12u                 /**< Number of load levels */
 
-/** Angebotene Last je Stufe in Anfragen/s; 0 = so schnell es geht */
+/** Offered load per level in requests/s; 0 = as fast as possible */
 static const uint32_t wl_rate[WL_LEVELS] = {
      10000u,  20000u,  40000u,  60000u,  80000u, 100000u,
     120000u, 140000u, 160000u, 200000u, 250000u,       0u
 };
 
 /**
- * Routingstrategien.
+ * Routing strategies.
  *
- *   0  e-cube (Dimension-Order): Bits aufsteigend setzen. Der
- *      Lehrbuchstandard, ohne Tabelle, ohne Absprache.
+ *   0  e-cube (dimension order): set bits in ascending order. The
+ *      textbook standard, no table, no coordination.
  *
- *   1  ausgeglichen: eine statische Tabelle, die die erwartete
- *      Last auf Kanten und Router verteilt (das Modell in
- *      tools/last_auswertung.py rechnet sie nach). Bei e-cube tragen 0000->0001 und 0111
- *      die Haelfte allen Verkehrs; hier verteilt er sich.
+ *   1  balanced: a static table that spreads the expected load over
+ *      edges and routers (the model in tools/analyze_workload.py
+ *      recomputes it). With e-cube, 0000->0001 and 0111 carry half
+ *      of all traffic; here it is spread out.
  */
 #define WL_STRATEGIES 2u
 
-#define WL_SLOTS (WL_LEVELS * WL_STRATEGIES)  /**< Slots je Durchlauf */
+#define WL_SLOTS (WL_LEVELS * WL_STRATEGIES)  /**< Slots per pass */
 
 /*
- * Stufen und Strategien verschraenkt, nicht hintereinander: Liefe
- * erst e-cube komplett und dann die Tabelle, steckte jede Drift
- * ueber die Laufzeit unbemerkt im Vergleich.
+ * Levels and strategies interleaved, not one after the other: if
+ * e-cube ran completely first and then the table, any drift over the
+ * run time would hide unnoticed in the comparison.
  */
 /*
- * Eingrenzung (Fehlersuche):
+ * Narrowing down (debugging):
  *
- *   WL_TARGET_MASK  welche Knoten Anfragen bekommen, als Bitmaske
- *                   ueber die Adresse. 0x7FFE = alle vierzehn.
- *   WL_ECUBE_ONLY   beide Slots einer Stufe fahren e-cube.
+ *   WL_TARGET_MASK  which nodes receive requests, as a bit mask over
+ *                   the address. 0x7FFE = all fourteen.
+ *   WL_ECUBE_ONLY   both slots of a level run e-cube.
  *
- * Mit e-cube und Zielen nur in der unteren Haelfte (0x00FE) laeuft
- * ueber die obere Haelfte logisch NICHTS: Anfragen bleiben in
- * Teilmengen ihres Ziels, und Antworten setzen Bit 3 erst auf der
- * letzten Kante 0111 -> 1111. Ein Knoten wie 1110 hat dann keinen
- * einzigen Grund, etwas zu empfangen.
+ * With e-cube and targets only in the lower half (0x00FE) logically
+ * NOTHING runs over the upper half: requests stay within subsets of
+ * their target, and responses set bit 3 only on the last edge
+ * 0111 -> 1111. A node like 1110 then has no reason at all to
+ * receive anything.
  */
 #ifndef WL_TARGET_MASK
-#define WL_TARGET_MASK 0x7FFEu        /**< Ziele der Anfragen als Bitmaske (setzt CMake) */
+#define WL_TARGET_MASK 0x7FFEu        /**< Request targets as a bit mask (set by CMake) */
 #endif
 #ifndef WL_ECUBE_ONLY
-#define WL_ECUBE_ONLY 0               /**< 1: alle Slots e-cube (setzt CMake) */
+#define WL_ECUBE_ONLY 0               /**< 1: all slots e-cube (set by CMake) */
 #endif
-/* Gegenstueck: beide Slots einer Stufe fahren die ausgeglichene Tabelle. */
+/* Counterpart: both slots of a level run the balanced table. */
 #ifndef WL_BALANCED_ONLY
-#define WL_BALANCED_ONLY 0            /**< 1: alle Slots ausgeglichen (setzt CMake) */
+#define WL_BALANCED_ONLY 0            /**< 1: all slots balanced (set by CMake) */
 #endif
 
 /**
- * @brief Laststufe eines Slots.
+ * @brief Load level of a slot.
  *
- * @param slot Slot im Durchlauf.
- * @return Index in wl_rate[].
+ * @param slot Slot in the pass.
+ * @return Index into wl_rate[].
  */
 static inline uint wl_level(uint slot)    { return slot / WL_STRATEGIES; }
 /**
- * @brief Routing-Strategie eines Slots.
+ * @brief Routing strategy of a slot.
  *
- * Stufen und Strategien wechseln sich ab; WL_ECUBE_ONLY bzw.
- * WL_BALANCED_ONLY halten sie fest.
+ * Levels and strategies alternate; WL_ECUBE_ONLY or WL_BALANCED_ONLY
+ * pin them.
  *
- * @param slot Slot im Durchlauf.
- * @return 0 = e-cube, 1 = ausgeglichene Tabelle.
+ * @param slot Slot in the pass.
+ * @return 0 = e-cube, 1 = balanced table.
  */
 static inline uint wl_strategy(uint slot)
 {
@@ -139,42 +137,41 @@ static inline uint wl_strategy(uint slot)
 }
 
 /*
- * Bearbeitungszeit eines Knotens: gleichverteilt 0..WL_DELAY_MAX_US.
+ * Processing time of a node: uniform 0..WL_DELAY_MAX_US.
  *
- * Die Antworten verlassen den Knoten in der Reihenfolge der
- * Anfragen -- eine Antwort, deren Zeit frueher abliefe, wartet auf
- * ihre Vorgaengerin. Das entspricht einem Knoten, der seine
- * Auftraege der Reihe nach abarbeitet, und haelt die Folge an der
- * Senke streng pruefbar.
+ * Responses leave the node in the order of the requests -- a response
+ * whose time would expire earlier waits for its predecessor. This
+ * matches a node that works through its jobs in order, and keeps the
+ * sequence at the sink strictly checkable.
  */
 #ifndef WL_DELAY_MAX_US
-#define WL_DELAY_MAX_US 100u          /**< laengste Bearbeitungszeit je Anfrage in us */
+#define WL_DELAY_MAX_US 100u          /**< longest processing time per request in us */
 #endif
 
-/** Plaetze fuer offene Anfragen je Knoten. Zweierpotenz. */
+/** Slots for open requests per node. Power of two. */
 #define WL_QUEUE 256u
 
 /* ------------------------------------------------------------ */
-/* Routen                                                        */
+/* Routes                                                        */
 /* ------------------------------------------------------------ */
 
 /*
- * Ausgeglichene Tabelle, Dimensionsfolge je Knoten.
+ * Balanced table, dimension sequence per node.
  *
- * Erzeugt durch lokale Suche ueber alle Pfadwahlen mit dem Ziel,
- * den am staerksten belasteten Betriebsmittel-Engpass maximal zu
- * entlasten. Modell (Kapazitaeten aus dem Einzelpfad-Benchmark):
+ * Generated by local search over all path choices with the goal of
+ * relieving the most heavily loaded resource as much as possible.
+ * Model (capacities from the single-path benchmark):
  *
- *   e-cube        156 000 Transaktionen/s, Engpass Kante 0000>0001
- *   ausgeglichen  273 000 Transaktionen/s, Engpass die Ausgaenge
- *                 der Quelle selbst -- das Netzinnere ist dann
- *                 nicht mehr der begrenzende Teil
+ *   e-cube        156 000 transactions/s, bottleneck edge 0000>0001
+ *   balanced      273 000 transactions/s, bottleneck the outputs of
+ *                 the source itself -- the inside of the network is
+ *                 then no longer the limiting part
  *
- * Das Format ist bewusst zeilenweise: Die Auswertung liest die
- * Tabelle aus dieser Datei, statt eine Kopie zu pflegen.
+ * The format is deliberately line by line: the analysis reads the
+ * table from this file instead of keeping a copy.
  */
-/** Ausgeglichene Routen der Anfragen: Dimensionsfolge je Ziel */
-static const uint8_t wl_bal_req[16][4] = {   /* WL_TABELLE_ANFRAGE */
+/** Balanced routes of the requests: dimension sequence per target */
+static const uint8_t wl_bal_req[16][4] = {   /* WL_TABLE_REQUEST */
     { 0, 0, 0, 0 },   /* 0000 */
     { 0, 0, 0, 0 },   /* 0001 */
     { 1, 0, 0, 0 },   /* 0010 */
@@ -193,8 +190,8 @@ static const uint8_t wl_bal_req[16][4] = {   /* WL_TABELLE_ANFRAGE */
     { 0, 0, 0, 0 },   /* 1111 */
 };
 
-/** Ausgeglichene Routen der Antworten: Dimensionsfolge je Knoten */
-static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABELLE_ANTWORT */
+/** Balanced routes of the responses: dimension sequence per node */
+static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABLE_RESPONSE */
     { 0, 0, 0, 0 },   /* 0000 */
     { 2, 1, 3, 0 },   /* 0001 */
     { 3, 0, 2, 0 },   /* 0010 */
@@ -215,31 +212,30 @@ static const uint8_t wl_bal_resp[16][4] = {  /* WL_TABELLE_ANTWORT */
 
 /*
  * ------------------------------------------------------------
- * Symmetrietest: Dimensionen rotieren
+ * Symmetry test: rotating the dimensions
  * ------------------------------------------------------------
  *
- * Jede Umbenennung der Dimensionen ist eine Symmetrie des
- * gerichteten Wuerfels: 0000 bleibt Quelle, 1111 bleibt Senke,
- * Kanten bleiben Kanten. WL_ROT = r benennt Dimension d in
- * (d + r) mod 4 um -- Knoten x wird zu x rotiert um r Bit nach
- * links. Bei r = 3 wird aus 1110 die 0111.
+ * Every renaming of the dimensions is a symmetry of the directed
+ * cube: 0000 stays the source, 1111 stays the sink, edges stay edges.
+ * WL_ROT = r renames dimension d to (d + r) mod 4 -- node x becomes
+ * x rotated left by r bits. With r = 3, 1110 becomes 0111.
  *
- * Routen, Token und Quell-Links werden mitrotiert; die Wahl der
- * Ziele ist ohnehin gleichverteilt. Jeder Knoten bekommt damit
- * genau die Last, die vorher sein Urbild hatte. Wandert ein Fehler
- * mit, steckt er im Verkehrsmuster bzw. im Code; bleibt er stehen,
- * haengt er an der Position im Aufbau.
+ * Routes, tokens and source links are rotated along; the choice of
+ * targets is uniform anyway. Every node thus gets exactly the load
+ * its preimage had before. If an error moves along, it lies in the
+ * traffic pattern or the code; if it stays put, it is tied to the
+ * position in the setup.
  */
 #ifndef WL_ROT
-#define WL_ROT 0u                     /**< Rotation der Dimensionen, 0..3 (setzt CMake) */
+#define WL_ROT 0u                     /**< Rotation of the dimensions, 0..3 (set by CMake) */
 #endif
 
 /**
- * @brief Adresse um r Bit nach links rotieren (4 Bit breit).
+ * @brief Rotate an address left by r bits (4 bits wide).
  *
- * @param x Adresse.
- * @param r Rotation, 0..3 (wird modulo 4 genommen).
- * @return Rotierte Adresse.
+ * @param x Address.
+ * @param r Rotation, 0..3 (taken modulo 4).
+ * @return Rotated address.
  */
 static inline uint wl_rotl(uint x, uint r)
 {
@@ -248,9 +244,9 @@ static inline uint wl_rotl(uint x, uint r)
 }
 
 /**
- * @brief Anzahl gesetzter Bits einer Adresse.
+ * @brief Number of set bits of an address.
  *
- * @param x Adresse.
+ * @param x Address.
  * @return 0..4.
  */
 static inline uint wl_popcount(uint x)
@@ -265,12 +261,12 @@ static inline uint wl_popcount(uint x)
 }
 
 /**
- * @brief Route einer Anfrage 0000 -> x, ohne Rotation.
+ * @brief Route of a request 0000 -> x, without rotation.
  *
- * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
- * @param x        Zielknoten.
- * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
- * @return Hop-Zahl, immer popcount(x).
+ * @param strategy 0 = e-cube, 1 = balanced table.
+ * @param x        Target node.
+ * @param dims     Destination for the dimension sequence, 4 entries.
+ * @return Hop count, always popcount(x).
  */
 static inline uint wl_request_dims_base(uint strategy, uint x, uint8_t *dims)
 {
@@ -293,12 +289,12 @@ static inline uint wl_request_dims_base(uint strategy, uint x, uint8_t *dims)
 }
 
 /**
- * @brief Route einer Antwort x -> 1111, ohne Rotation.
+ * @brief Route of a response x -> 1111, without rotation.
  *
- * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
- * @param x        Antwortender Knoten.
- * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
- * @return Hop-Zahl, immer 4 - popcount(x).
+ * @param strategy 0 = e-cube, 1 = balanced table.
+ * @param x        Responding node.
+ * @param dims     Destination for the dimension sequence, 4 entries.
+ * @return Hop count, always 4 - popcount(x).
  */
 static inline uint wl_response_dims_base(uint strategy, uint x, uint8_t *dims)
 {
@@ -321,15 +317,15 @@ static inline uint wl_response_dims_base(uint strategy, uint x, uint8_t *dims)
 }
 
 /**
- * @brief Route einer Anfrage 0000 -> x, mit Rotation WL_ROT.
+ * @brief Route of a request 0000 -> x, with rotation WL_ROT.
  *
- * Rotierte Routen: Urbild von x nehmen, dessen Route bestimmen und
- * jede Dimension mitrotieren.
+ * Rotated routes: take the preimage of x, determine its route and
+ * rotate every dimension along.
  *
- * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
- * @param x        Zielknoten.
- * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
- * @return Hop-Zahl.
+ * @param strategy 0 = e-cube, 1 = balanced table.
+ * @param x        Target node.
+ * @param dims     Destination for the dimension sequence, 4 entries.
+ * @return Hop count.
  */
 static inline uint wl_request_dims(uint strategy, uint x, uint8_t *dims)
 {
@@ -342,12 +338,12 @@ static inline uint wl_request_dims(uint strategy, uint x, uint8_t *dims)
 }
 
 /**
- * @brief Route einer Antwort x -> 1111, mit Rotation WL_ROT.
+ * @brief Route of a response x -> 1111, with rotation WL_ROT.
  *
- * @param strategy 0 = e-cube, 1 = ausgeglichene Tabelle.
- * @param x        Antwortender Knoten.
- * @param dims     Ziel fuer die Dimensionsfolge, 4 Eintraege.
- * @return Hop-Zahl.
+ * @param strategy 0 = e-cube, 1 = balanced table.
+ * @param x        Responding node.
+ * @param dims     Destination for the dimension sequence, 4 entries.
+ * @return Hop count.
  */
 static inline uint wl_response_dims(uint strategy, uint x, uint8_t *dims)
 {
@@ -360,30 +356,29 @@ static inline uint wl_response_dims(uint strategy, uint x, uint8_t *dims)
 }
 
 /* ------------------------------------------------------------ */
-/* Kompakte Pakete                                               */
+/* Compact packets                                               */
 /* ------------------------------------------------------------ */
 
 /**
- * @brief Vorlage eines kompakten Pakets: nur die Token.
+ * @brief Template of a compact packet: only the tokens.
  *
- * Anders als im Einzelpfad-Benchmark stehen hier GENAU so viele
- * Tokenslots vor der Nutzlast, wie unterwegs verbraucht werden.
- * Am Ziel liegt die Nutzlast damit immer bei Bit 0.
+ * Unlike in the single-path benchmark, EXACTLY as many token slots
+ * precede the payload as are consumed on the way. At the target the
+ * payload thus always sits at bit 0.
  *
- * Das ist hier keine Bequemlichkeit, sondern zwingend: An der
- * Senke treffen Antworten von vierzehn Knoten mit verschiedenen
- * Hop-Zahlen gemischt ein. Die Senke muesste die Verschiebung
- * kennen, BEVOR sie die Kennung lesen kann, die ihr sagt, von wem
- * das Paket stammt -- ein Zirkel. Mit fester Lage gibt es ihn
- * nicht.
+ * This is not a convenience here but a necessity: responses from
+ * fourteen nodes with different hop counts arrive mixed at the sink.
+ * The sink would have to know the shift BEFORE it can read the
+ * marker that tells it who the packet came from -- a circle. With a
+ * fixed position there is none.
  *
- * @param start Startknoten des Pakets.
- * @param dims  Dimensionsfolge.
- * @param k     Anzahl Kanten.
- * @param local true: am Ziel lokal zustellen (Anfrage); false: der Weg
- *              endet an der Senke, die kein Token verbraucht.
- * @param shift Ziel: Bitposition, an die die Nutzlast gehoert.
- * @return Paketwort mit den Token, Nutzlast noch leer.
+ * @param start Start node of the packet.
+ * @param dims  Dimension sequence.
+ * @param k     Number of edges.
+ * @param local true: deliver locally at the target (request); false:
+ *              the route ends at the sink, which consumes no token.
+ * @param shift Destination: bit position where the payload belongs.
+ * @return Packet word with the tokens, payload still empty.
  */
 static inline uint32_t wl_template(
     uint start, const uint8_t *dims, uint k, bool local, uint *shift
@@ -408,14 +403,14 @@ static inline uint32_t wl_template(
 }
 
 /* ------------------------------------------------------------ */
-/* Zufall                                                        */
+/* Randomness                                                    */
 /* ------------------------------------------------------------ */
 
 /**
- * @brief Xorshift-Zufallszahl.
+ * @brief Xorshift random number.
  *
- * @param s Zustand, wird fortgeschrieben; darf nicht 0 sein.
- * @return Naechste Zufallszahl.
+ * @param s State, gets advanced; must not be 0.
+ * @return Next random number.
  */
 static inline uint32_t wl_rand(uint32_t *s)
 {
@@ -429,11 +424,11 @@ static inline uint32_t wl_rand(uint32_t *s)
 }
 
 /**
- * @brief Gleichverteilt 0..n-1, ohne Division.
+ * @brief Uniform 0..n-1, without division.
  *
- * @param r Zufallszahl (wl_rand()).
- * @param n Obergrenze, ausschliesslich.
- * @return Wert in 0..n-1.
+ * @param r Random number (wl_rand()).
+ * @param n Upper bound, exclusive.
+ * @return Value in 0..n-1.
  */
 static inline uint wl_below(uint32_t r, uint n)
 {
@@ -441,28 +436,28 @@ static inline uint wl_below(uint32_t r, uint n)
 }
 
 /*
- * Nutzlast im Lastbetrieb:
+ * Payload in the workload:
  *
- *   [ADRESSE:4][ART:1][NUMMER:19]
+ *   [ADDRESS:4][KIND:1][NUMBER:19]
  *
- *   Anfrage  ADRESSE = ZIELknoten, ART = 1
- *   Antwort  ADRESSE = antwortender Knoten, ART = 0
+ *   request   ADDRESS = TARGET node, KIND = 1
+ *   response  ADDRESS = responding node, KIND = 0
  *
- * Die Zieladresse in der Anfrage kostet nichts und macht jede
- * Fehlleitung sichtbar: Bekommt ein Knoten eine Anfrage mit fremder
- * Adresse, war der Rahmen intakt, nur der Weg falsch. Ist die
- * Adresse Unsinn, ist der Rahmen selbst verrutscht. Vorher trugen
- * alle Anfragen dieselbe 0, und beides sah gleich aus.
+ * The target address in the request costs nothing and makes every
+ * misrouting visible: if a node receives a request with a foreign
+ * address, the frame was intact, only the route was wrong. If the
+ * address is nonsense, the frame itself has slipped. Before, all
+ * requests carried the same 0, and both looked alike.
  */
-#define WL_SEQ_MASK   0x7ffffu        /**< Maske der laufenden Nummer, 19 Bit */
-#define WL_KIND_REQ   (1u << 19)      /**< Art-Bit: 1 = Anfrage, 0 = Antwort */
+#define WL_SEQ_MASK   0x7ffffu        /**< Mask of the running number, 19 bits */
+#define WL_KIND_REQ   (1u << 19)      /**< Kind bit: 1 = request, 0 = response */
 
 /**
- * @brief Nutzlast einer Anfrage.
+ * @brief Payload of a request.
  *
- * @param target Zielknoten.
- * @param seq    Nummer der Anfrage an dieses Ziel im Slot.
- * @return [ADRESSE:4][ART=1][NUMMER:19].
+ * @param target Target node.
+ * @param seq    Number of the request to this target in the slot.
+ * @return [ADDRESS:4][KIND=1][NUMBER:19].
  */
 static inline uint32_t wl_request_payload(uint target, uint32_t seq)
 {
@@ -470,11 +465,11 @@ static inline uint32_t wl_request_payload(uint target, uint32_t seq)
 }
 
 /**
- * @brief Nutzlast einer Antwort.
+ * @brief Payload of a response.
  *
- * @param node Antwortender Knoten.
- * @param seq  Nummer der beantworteten Anfrage.
- * @return [ADRESSE:4][ART=0][NUMMER:19].
+ * @param node Responding node.
+ * @param seq  Number of the request being answered.
+ * @return [ADDRESS:4][KIND=0][NUMBER:19].
  */
 static inline uint32_t wl_response_payload(uint node, uint32_t seq)
 {
@@ -482,14 +477,14 @@ static inline uint32_t wl_response_payload(uint node, uint32_t seq)
 }
 
 /**
- * @brief Name einer Routing-Strategie fuer die Protokolle.
+ * @brief Name of a routing strategy for the logs.
  *
- * @param s 0 oder 1.
- * @return "e-cube" oder "ausgeglichen".
+ * @param s 0 or 1.
+ * @return "e-cube" or "balanced".
  */
 static inline const char *wl_strategy_name(uint s)
 {
-    return s ? "ausgeglichen" : "e-cube";
+    return s ? "balanced" : "e-cube";
 }
 
 #endif /* WORKLOAD_H */

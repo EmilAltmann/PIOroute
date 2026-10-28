@@ -1,22 +1,22 @@
-# Build-Verzeichnis (enthaelt absolute Pfade des eigenen Rechners)
+# Build directory (contains absolute paths of the local machine)
 build/
 
 # Python
 __pycache__/
 *.pyc
 
-# Messdaten bleiben lokal: gross, mit Zeitstempeln und Geraetedaten
-messungen/
+# Measurement data stays local: large, with time stamps and device data
+measurements/
 
-# Fremdes Binaerprogramm aus pico-examples (BSD-3-Clause),
-# Bezugsquelle steht in README.md
+# Third-party binary from pico-examples (BSD-3-Clause),
+# source is given in README.md
 tools/flash_nuke.uf2
 
-# Temporaere Dateien
+# Temporary files
 *.tmp
 
-# Zuordnung Adresse -> Board und USB-Port: haengt am physischen
-# Aufbau. Vorlagen: tools/boards.map.example, tools/ports.map.example
+# Mapping address -> board and USB port: depends on the physical
+# setup. Templates: tools/boards.map.example, tools/ports.map.example
 tools/boards.map
 tools/ports.map
-tools/boards.ausgemustert
+tools/boards.retired

@@ -26,38 +26,37 @@ project(pio_cube_test C CXX ASM)
 pico_sdk_init()
 
 # ============================================================
-# Testmodus
+# Test mode
 # ============================================================
 #
-# Drei Modi, ausgewaehlt fuer ALLE drei Firmwares gemeinsam -- und
-# das ist keine Bequemlichkeit: Quelle, Transit und Senke leiten den
-# Zeitplan unabhaengig voneinander aus derselben Tabelle ab. Liefe
-# einer im anderen Modus, saehe niemand einen Fehler, sondern nur
-# unerklaerliche Leere.
+# Three modes, selected for ALL three firmwares together -- and that
+# is not a convenience: source, transit and sink derive the schedule
+# independently from the same table. If one ran in another mode,
+# nobody would see an error, only inexplicable emptiness.
 #
-#   Standard          Einzelpfad-Benchmark (common/bench.h)
-#   CUBE_WORKLOAD=ON  Lastbetrieb Anfrage -> Antwort (common/workload.h)
-#   CUBE_NODETEST=... Knotentest (common/nodetest.h), hat Vorrang
+#   default           single-path benchmark (common/bench.h)
+#   CUBE_WORKLOAD=ON  workload request -> response (common/workload.h)
+#   CUBE_NODETEST=... node test (common/nodetest.h), takes precedence
 #
-# Jede Firmware hat je Modus eine Datei modus_<modus>.c; gebunden
-# wird nur die des gewaehlten Modus (cube_firmware() unten). Alle
-# drei teilen sich die Uhr und die Slots aus common/slot.h.
+# Every firmware has one file mode_<mode>.c per mode; only the one of
+# the selected mode is linked (cube_firmware() below). All three share
+# the clock and the slots from common/slot.h.
 
-# Lastbetrieb: Anfragen der Quelle, Antworten aller Knoten an die
-# Senke.
-option(CUBE_WORKLOAD "Lastbetrieb Anfrage -> Antwort" OFF)
-set(CUBE_WL_ROT 0 CACHE STRING "Lastbetrieb: Dimensionen um 0..3 rotieren (Symmetrietest)")
-set(CUBE_WL_TARGETS 0x7FFE CACHE STRING "Lastbetrieb: Ziele als Bitmaske ueber die Adresse")
-option(CUBE_WL_ECUBE_ONLY "Lastbetrieb: nur e-cube" OFF)
-option(CUBE_WL_BALANCED_ONLY "Lastbetrieb: nur ausgeglichene Tabelle" OFF)
+# Workload: requests from the source, responses from all nodes to the
+# sink.
+option(CUBE_WORKLOAD "Workload request -> response" OFF)
+set(CUBE_WL_ROT 0 CACHE STRING "Workload: rotate the dimensions by 0..3 (symmetry test)")
+set(CUBE_WL_TARGETS 0x7FFE CACHE STRING "Workload: targets as a bit mask over the address")
+option(CUBE_WL_ECUBE_ONLY "Workload: e-cube only" OFF)
+option(CUBE_WL_BALANCED_ONLY "Workload: balanced table only" OFF)
 
-# Knotentest: alle Eingaenge eines einzelnen Knotens von der Quelle
-# befeuern, teils lokal zustellen, teils weiterreichen, dazu
-# einspeisen. Wert = Adresse des Pruefling, binaer ("1110"), oder
-# "alle" fuer alle vierzehn nacheinander. Leer = aus.
-set(CUBE_NODETEST "" CACHE STRING "Knotentest: Adresse (z.B. 1110), alle, oder leer")
+# Node test: fire at all inputs of a single node from the source,
+# deliver part of it locally, forward the rest, and inject as well.
+# Value = address of the DUT in binary ("1110"), or "all" for all
+# fourteen one after the other. Empty = off.
+set(CUBE_NODETEST "" CACHE STRING "Node test: address (e.g. 1110), all, or empty")
 
-if(CUBE_NODETEST STREQUAL "alle")
+if(CUBE_NODETEST STREQUAL "all")
     set(CUBE_NT_DUT 0)
 elseif(CUBE_NODETEST MATCHES "^[01][01][01][01]$")
     set(CUBE_NT_DUT 0)
@@ -66,53 +65,53 @@ elseif(CUBE_NODETEST MATCHES "^[01][01][01][01]$")
         math(EXPR CUBE_NT_DUT "${CUBE_NT_DUT} * 2 + ${bit}")
     endforeach()
     if(CUBE_NT_DUT EQUAL 0 OR CUBE_NT_DUT EQUAL 15)
-        message(FATAL_ERROR "Knotentest: 0000 und 1111 sind keine Transitknoten")
+        message(FATAL_ERROR "Node test: 0000 and 1111 are not transit nodes")
     endif()
 elseif(NOT CUBE_NODETEST STREQUAL "")
-    message(FATAL_ERROR "CUBE_NODETEST: Adresse wie 1110, 'alle' oder leer")
+    message(FATAL_ERROR "CUBE_NODETEST: address like 1110, 'all' or empty")
 endif()
 
 # ============================================================
-# Wohin die Debug-Ausgabe geht
+# Where the debug output goes
 # ============================================================
 #
-# USB ist bequem, skaliert aber nicht: Sechzehn Boards heissen
-# sechzehn USB-Geraete, sechzehn tio-Sitzungen und einen Hub, der
-# das aushalten muss.
+# USB is convenient but does not scale: sixteen boards mean sixteen
+# USB devices, sixteen tio sessions and a hub that has to cope with
+# it.
 #
-# UART auf GP0/GP1 kostet dagegen zwei Adern je Board und laesst
-# sich von einem Sammler-Pico einlesen. Beides gleichzeitig geht
-# auch -- dann kostet jedes printf allerdings beide Wege.
+# UART on GP0/GP1 on the other hand costs two wires per board and can
+# be read in by a collector Pico. Both at the same time works too --
+# but then every printf costs both paths.
 #
-# Die Baudrate ist bewusst hoch. Bei 115200 dauert ein Bericht aus
-# acht Zeilen rund 56 ms, und weil printf blockiert, stuende der
-# Knoten so lange still. Das ist keine Kosmetik: An 0111 ist die
-# CPU bereits der Engpass fuer die lokale Zustellung, ein solcher
-# Aussetzer bremst ueber die Flusskontrolle den ganzen Wuerfel.
-# Bei 1 MBaud bleiben rund 7 ms.
-option(CUBE_LOG_USB  "Debug-Ausgabe ueber USB-CDC"  ON)
-option(CUBE_LOG_UART "Debug-Ausgabe ueber UART0 (GP0/GP1)" ON)
-set(CUBE_LOG_BAUD 1000000 CACHE STRING "Baudrate der UART-Ausgabe")
+# The baud rate is deliberately high. At 115200 a report of eight
+# lines takes around 56 ms, and because printf blocks, the node would
+# stand still for that long. That is not cosmetic: at 0111 the CPU is
+# already the bottleneck for local delivery, and such a stall slows
+# down the whole cube through flow control. At 1 MBaud around 7 ms
+# remain.
+option(CUBE_LOG_USB  "Debug output over USB CDC"  ON)
+option(CUBE_LOG_UART "Debug output over UART0 (GP0/GP1)" ON)
+set(CUBE_LOG_BAUD 1000000 CACHE STRING "Baud rate of the UART output")
 
 if(NOT CUBE_NODETEST STREQUAL "")
-    set(CUBE_MODUS nodetest)
+    set(CUBE_MODE nodetest)
 elseif(CUBE_WORKLOAD)
-    set(CUBE_MODUS workload)
+    set(CUBE_MODE workload)
 else()
-    set(CUBE_MODUS bench)
+    set(CUBE_MODE bench)
 endif()
-message(STATUS "Testmodus: ${CUBE_MODUS}")
+message(STATUS "Test mode: ${CUBE_MODE}")
 
 # ------------------------------------------------------------
-# Kennung der Firmware: Commit und Testmodus-Optionen
+# Firmware identification: commit and test mode options
 # ------------------------------------------------------------
 #
-# Jede Firmware schreibt sie als Zeile "VERSION ..." in ihr Protokoll.
-# Damit laesst sich jede Messung einem Stand des Codes zuordnen, und
-# die Werkzeuge merken, wenn nicht alle Boards dasselbe tragen.
-# "-dirty" heisst: gebaut mit uncommitteten Aenderungen.
+# Every firmware writes it as a line "VERSION ..." into its log. So
+# every measurement can be assigned to a state of the code, and the
+# tools notice when not all boards carry the same one. "-dirty" means:
+# built with uncommitted changes.
 find_package(Git QUIET)
-set(CUBE_COMMIT "unbekannt")
+set(CUBE_COMMIT "unknown")
 if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     execute_process(
         COMMAND ${GIT_EXECUTABLE} describe --always --dirty --abbrev=7
@@ -120,8 +119,8 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
         OUTPUT_VARIABLE CUBE_COMMIT
         OUTPUT_STRIP_TRAILING_WHITESPACE
         ERROR_QUIET)
-    # Nach jedem Commit, Zweigwechsel oder git add neu konfigurieren,
-    # damit die Kennung nie veraltet.
+    # Reconfigure after every commit, branch switch or git add, so that
+    # the identification is never stale.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/.git/HEAD"
         "${CMAKE_SOURCE_DIR}/.git/index")
@@ -131,28 +130,28 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     endif()
 endif()
 
-if(CUBE_MODUS STREQUAL "nodetest")
-    set(CUBE_BUILD_INFO "modus=nodetest dut=${CUBE_NODETEST}")
-elseif(CUBE_MODUS STREQUAL "workload")
+if(CUBE_MODE STREQUAL "nodetest")
+    set(CUBE_BUILD_INFO "mode=nodetest dut=${CUBE_NODETEST}")
+elseif(CUBE_MODE STREQUAL "workload")
     if(CUBE_WL_ECUBE_ONLY)
         set(_route e-cube)
     elseif(CUBE_WL_BALANCED_ONLY)
-        set(_route ausgeglichen)
+        set(_route balanced)
     else()
-        set(_route beide)
+        set(_route both)
     endif()
     set(CUBE_BUILD_INFO
-        "modus=workload ziele=${CUBE_WL_TARGETS} route=${_route} rot=${CUBE_WL_ROT}")
+        "mode=workload targets=${CUBE_WL_TARGETS} route=${_route} rot=${CUBE_WL_ROT}")
 else()
-    set(CUBE_BUILD_INFO "modus=bench")
+    set(CUBE_BUILD_INFO "mode=bench")
 endif()
-message(STATUS "Firmware-Kennung: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
+message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
-# Gemeinsamer Rahmen jeder Firmware: Modusdatei, gemeinsame Header,
-# Parameter des Modus und die Debug-Ausgabe.
+# Common frame of every firmware: mode file, common headers, mode
+# parameters and the debug output.
 function(cube_firmware target)
     target_sources(${target} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/modus_${CUBE_MODUS}.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/mode_${CUBE_MODE}.c)
 
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/common)
@@ -161,9 +160,9 @@ function(cube_firmware target)
         CUBE_COMMIT="${CUBE_COMMIT}"
         CUBE_BUILD_INFO="${CUBE_BUILD_INFO}")
 
-    if(CUBE_MODUS STREQUAL "nodetest")
+    if(CUBE_MODE STREQUAL "nodetest")
         target_compile_definitions(${target} PRIVATE NT_DUT=${CUBE_NT_DUT}u)
-    elseif(CUBE_MODUS STREQUAL "workload")
+    elseif(CUBE_MODE STREQUAL "workload")
         target_compile_definitions(${target} PRIVATE
             WL_ROT=${CUBE_WL_ROT}u WL_TARGET_MASK=${CUBE_WL_TARGETS}u)
         if(CUBE_WL_ECUBE_ONLY)

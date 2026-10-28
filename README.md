@@ -1,70 +1,70 @@
-# PIO-Wuerfel
+# PIO cube
 
-Ein gerichteter 4D-Hyperwuerfel aus sechzehn Raspberry Pi Pico
-(RP2040). Die gesamte Paketvermittlung laeuft in den PIO-Bloecken:
-Jeder Transitknoten empfaengt, arbitriert und leitet weiter, ohne dass
-seine CPU ein Bit anfasst. Die CPU erzeugt und verbraucht nur Pakete.
+A directed 4D hypercube of sixteen Raspberry Pi Pico (RP2040). All of
+the packet routing runs in the PIO blocks: every transit node receives,
+arbitrates and forwards without its CPU touching a single bit. The CPU
+only creates and consumes packets.
 
 ```
-0000 (Quelle) --> 14 Transitknoten --> 1111 (Senke)
-32 gerichtete Kanten, 4 Adern je Kante, Quellrouting mit 2-Bit-Token
+0000 (source) --> 14 transit nodes --> 1111 (sink)
+32 directed edges, 4 wires per edge, source routing with 2-bit tokens
 ```
 
-Gemessen wird mit drei Testmodi, die alle Boards ueber eine gemeinsame
-Uhr synchronisieren (RUN-Leitung, Slots zu 2 s, kein Steuerkanal):
+Measurements use three test modes that synchronise all boards through
+a common clock (RUN line, slots of 2 s, no control channel):
 
-| Modus | Was er misst |
+| Mode | What it measures |
 |---|---|
-| Einzelpfad-Benchmark | jeden der 152 gerichteten Pfade einzeln |
-| Lastbetrieb | Anfrage -> Antwort: Quelle als Client, jeder Knoten antwortet nach zufaelliger Bearbeitungszeit an die Senke |
-| Knotentest | einen einzelnen Knoten mit allen Eingaengen unter Volllast |
+| single-path benchmark | each of the 152 directed paths on its own |
+| workload | request -> response: the source as client, every node responds to the sink after a random processing time |
+| node test | a single node with all inputs under full load |
 
-Stand der Messungen: Lastbetrieb bis 138 800 Transaktionen/s
-(ausgeglichenes Routing), Langzeitlauf ueber 15 h mit 3,5 Mrd.
-Transaktionen und einer Paketfehlerrate von 2e-9. Einzelheiten in
-<a href="DOKUMENTATION.md">DOKUMENTATION.md</a>.
+State of the measurements: workload up to 138 800 transactions/s
+(balanced routing), a long run over 15 h with 3.5 billion transactions
+and a packet error rate of 2e-9. Details in
+<a href="DOCUMENTATION.md">DOCUMENTATION.md</a>.
 
-## Voraussetzungen
+## Requirements
 
-- 16 Raspberry Pi Pico, verkabelt nach DOKUMENTATION.md, Abschnitt 2
-- Pico SDK 2.3.0 mit Toolchain, z.B. ueber die Pico-Erweiterung fuer
+- 16 Raspberry Pi Pico, wired as in DOCUMENTATION.md, section 2
+- Pico SDK 2.3.0 with toolchain, e.g. via the Pico extension for
   VS Code (`~/.pico-sdk`)
-- Linux mit `udisksctl`; Python 3 (nur Standardbibliothek)
-- `tools/flash_nuke.uf2` nur zum Zuruecksetzen auf Werkszustand, aus
+- Linux with `udisksctl`; Python 3 (standard library only)
+- `tools/flash_nuke.uf2` only for resetting to factory state, from
   [pico-examples](https://github.com/raspberrypi/pico-examples/tree/master/flash/nuke)
 
-Die Zuordnung Adresse -> Board steht in `tools/boards.map`
-(Flash-Seriennummer) und `tools/ports.map` (USB-Port). Beide haengen
-am eigenen Aufbau und sind nicht versioniert; Vorlagen liegen als
-`*.example` daneben (Einrichtung: DOKUMENTATION.md, Abschnitt 8.5).
+The mapping address -> board is kept in `tools/boards.map` (flash
+serial number) and `tools/ports.map` (USB port). Both depend on the
+physical setup and are not versioned; templates sit next to them as
+`*.example` (setup: DOCUMENTATION.md, section 8.5).
 
-## Schnellstart
+## Quick start
 
 ```bash
-# Einzelpfad-Benchmark: bauen, alle 16 flashen, einen Durchlauf messen
-python3 tools/firmware.py aufspielen
-tools/bench lauf 1
+# Single-path benchmark: build, flash all 16, measure one pass
+python3 tools/firmware.py deploy
+tools/bench run 1
 
-# Lastbetrieb ueber Nacht (baut und flasht selbst)
-systemd-inhibit --what=sleep:idle python3 tools/langzeit.py --flashen
+# Workload overnight (builds and flashes by itself)
+systemd-inhibit --what=sleep:idle python3 tools/longrun.py --flash
 
-# Knotentest fuer Knoten 1110 (baut und flasht selbst)
-tools/bench knoten 1110 3
+# Node test for node 1110 (builds and flashes by itself)
+tools/bench node 1110 3
 ```
 
-Alle Messungen landen unter `messungen/`.
+All measurements end up under `measurements/`.
 
-## Aufbau des Repositorys
+## Repository layout
 
-| Pfad | Inhalt |
+| Path | Content |
 |---|---|
-| `common/` | Paketformat, Link-Protokoll (PIO), Zeitplan und Testmodi |
-| `source/`, `transit/`, `sink/` | die drei Firmwares |
-| `tools/` | Bauen und Flashen (`firmware.py`), Mitschneiden, Auswerten, Langzeittest |
-| `DOKUMENTATION.md` | Aufbau, Protokoll, Annahmen, Grenzen, Ergebnisse, Planung |
+| `common/` | packet format, link protocol (PIO), schedule and test modes |
+| `source/`, `transit/`, `sink/` | the three firmwares |
+| `tools/` | building and flashing (`firmware.py`), recording, analysis, long-run test |
+| `DOCUMENTATION.md` | setup, protocol, assumptions, limitations, results, planning |
 
-## Konventionen
+## Conventions
 
-Python-Werkzeuge haben Docstrings im Google-Stil, die Firmware
-Doxygen-Kommentare (Einzelheiten in DOKUMENTATION.md, Abschnitt 1).
-`python3 tools/doku_pruefen.py` prueft das; vor jedem Commit ausfuehren.
+The Python tools have Google-style docstrings, the firmware has Doxygen
+comments (details in DOCUMENTATION.md, section 1).
+`python3 tools/check_docs.py` checks this; run it before every commit.

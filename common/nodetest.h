@@ -9,95 +9,94 @@
 
 /**
  * @file nodetest.h
- * @brief Knotentest: Konfigurationen, Zubringer- und Abflusswege, Nutzlast.
+ * @brief Node test: configurations, feed and egress routes, payload.
  *
  * ============================================================
- * Knotentest: einen einzelnen Knoten unter Volllast pruefen
+ * Node test: checking a single node under full load
  * ============================================================
  *
- * Ein Pruefling X. Jeder seiner Eingaenge bekommt von der Quelle
- * einen eigenen Zubringerstrom, alle gleichzeitig und so schnell
- * es geht. X stellt einen einstellbaren Anteil lokal zu, reicht
- * den Rest reihum ueber ALLE seine Ausgaenge zur Senke weiter und
- * speist auf Wunsch selbst ein.
+ * One device under test (DUT) X. Each of its inputs gets its own feed
+ * stream from the source, all at the same time and as fast as
+ * possible. X delivers an adjustable share locally, forwards the rest
+ * round-robin over ALL its outputs to the sink and, if requested,
+ * injects packets itself.
  *
  * ------------------------------------------------------------
- * Warum nur X belastet wird
+ * Why only X is loaded
  * ------------------------------------------------------------
  *
- * Die Zubringerwege sind knotendisjunkt und beginnen auf
- * verschiedenen Ausgaengen der Quelle -- die klassische zyklische
- * Konstruktion im Hyperwuerfel: Hat X die Bits b0 < b1 < b2, laeuft
- * der Strom fuer Eingang b0 ueber b1, b2 und dann b0 hinein, der
- * fuer b1 ueber b2, b0, b1 und so fort. Jeder Knoten unterwegs
- * traegt damit genau EINEN Strom und ist weit unter seiner Grenze.
- * Dasselbe gilt fuer die Wege von X zur Senke, ueber die
- * Null-Bits. Zubringer (Teilmengen von X) und Abfluesse
- * (Obermengen) koennen sich nicht beruehren.
+ * The feed routes are node-disjoint and start on different outputs
+ * of the source -- the classic cyclic construction in the hypercube:
+ * if X has the bits b0 < b1 < b2, the stream for input b0 runs over
+ * b1, b2 and then b0 into X, the one for b1 over b2, b0, b1 and so
+ * on. Every node on the way thus carries exactly ONE stream and is
+ * far below its limit. The same holds for the routes from X to the
+ * sink, over the zero bits. Feeds (subsets of X) and egress routes
+ * (supersets) cannot touch each other.
  *
- * Was schiefgeht, geht also bei X schief -- oder an einer der
- * Kanten, die direkt an X haengen.
- *
- * ------------------------------------------------------------
- * Slotplan
- * ------------------------------------------------------------
- *
- * Je Pruefling:   Eingaenge   jeder einzeln, dann alle zusammen
- *               x Lokalanteil 0 %, 50 %, 100 %
- *               x Einspeisen  aus, an
- *
- * Der Vergleich "einzeln gegen alle zusammen" ist der Kern: Ein
- * Eingang allein war im Einzelpfad-Benchmark immer sauber, der
- * Lastbetrieb kippte erst bei Gleichzeitigkeit.
- *
- * NT_DUT waehlt den Pruefling (Adresse 1..14); 0 prueft alle
- * vierzehn Transitknoten nacheinander.
+ * So whatever goes wrong goes wrong at X -- or on one of the edges
+ * directly attached to X.
  *
  * ------------------------------------------------------------
- * Nutzlast
+ * Slot plan
  * ------------------------------------------------------------
  *
- *   [ART:2][EINGANG:2][AUSGANG:2][NUMMER:18]
+ * Per DUT:        inputs        each on its own, then all together
+ *               x local share   0 %, 50 %, 100 %
+ *               x inject        off, on
  *
- *   ART 0  lokal bei X zugestellt     (EINGANG gilt)
- *   ART 1  durch X zur Senke          (EINGANG und AUSGANG gelten)
- *   ART 2  von X eingespeist          (AUSGANG gilt)
+ * The comparison "each on its own versus all together" is the core:
+ * a single input was always clean in the single-path benchmark, the
+ * workload only failed with simultaneity.
  *
- * EINGANG und AUSGANG sind Dimensionen. Jeder Strom hat seine eigene
- * fortlaufende Nummer; 18 Bit reichen fuer 262 000 Pakete je Slot
- * und Strom, mehr als ein Link in 1,5 s traegt.
+ * NT_DUT selects the DUT (address 1..14); 0 tests all fourteen
+ * transit nodes one after the other.
+ *
+ * ------------------------------------------------------------
+ * Payload
+ * ------------------------------------------------------------
+ *
+ *   [KIND:2][INPUT:2][OUTPUT:2][NUMBER:18]
+ *
+ *   KIND 0  delivered locally at X    (INPUT applies)
+ *   KIND 1  through X to the sink     (INPUT and OUTPUT apply)
+ *   KIND 2  injected by X             (OUTPUT applies)
+ *
+ * INPUT and OUTPUT are dimensions. Every stream has its own running
+ * number; 18 bits are enough for 262 000 packets per slot and stream,
+ * more than a link carries in 1.5 s.
  */
 
 #ifndef NT_DUT
-#define NT_DUT 0u                     /**< Pruefling (Adresse 1..14), 0 = alle nacheinander (setzt CMake) */
+#define NT_DUT 0u                     /**< DUT (address 1..14), 0 = all one after the other (set by CMake) */
 #endif
 
-#define NT_KIND_LOCAL   0u            /**< Strom: lokal beim Pruefling zugestellt */
-#define NT_KIND_FORWARD 1u            /**< Strom: durch den Pruefling zur Senke */
-#define NT_KIND_INJECT  2u            /**< Strom: vom Pruefling eingespeist */
+#define NT_KIND_LOCAL   0u            /**< Stream: delivered locally at the DUT */
+#define NT_KIND_FORWARD 1u            /**< Stream: through the DUT to the sink */
+#define NT_KIND_INJECT  2u            /**< Stream: injected by the DUT */
 
-#define NT_SEQ_MASK 0x3ffffu          /**< Maske der laufenden Nummer, 18 Bit */
-#define NT_STREAMS  64u               /**< Anzahl moeglicher Stroeme (6 Bit) */
+#define NT_SEQ_MASK 0x3ffffu          /**< Mask of the running number, 18 bits */
+#define NT_STREAMS  64u               /**< Number of possible streams (6 bits) */
 
-static const uint8_t nt_local_pct[3] = { 0u, 50u, 100u };  /**< Lokalanteile der Slots in Prozent */
+static const uint8_t nt_local_pct[3] = { 0u, 50u, 100u };  /**< Local shares of the slots in percent */
 
 /**
- * @brief Konfiguration eines Knotentest-Slots.
+ * @brief Configuration of a node test slot.
  */
 typedef struct {
-    uint8_t dut;        /**< Pruefling */
-    uint8_t inmask;     /**< aktive Eingaenge, als Dimensionsbits */
-    uint8_t local_pct;  /**< Anteil lokal zugestellter Zubringerpakete */
-    uint8_t inject;     /**< speist X selbst ein? */
+    uint8_t dut;        /**< DUT */
+    uint8_t inmask;     /**< active inputs, as dimension bits */
+    uint8_t local_pct;  /**< share of feed packets delivered locally */
+    uint8_t inject;     /**< does X inject itself? */
 } nt_cfg_t;
 
 /**
- * @brief Nummer eines Stroms.
+ * @brief Number of a stream.
  *
- * @param kind NT_KIND_LOCAL, NT_KIND_FORWARD oder NT_KIND_INJECT.
- * @param in   Eingangsdimension beim Pruefling (lokal, weiter).
- * @param out  Ausgangsdimension beim Pruefling (weiter, eingespeist).
- * @return Strom 0 .. NT_STREAMS - 1 = [ART:2][EINGANG:2][AUSGANG:2].
+ * @param kind NT_KIND_LOCAL, NT_KIND_FORWARD or NT_KIND_INJECT.
+ * @param in   Input dimension at the DUT (local, forward).
+ * @param out  Output dimension at the DUT (forward, injected).
+ * @return Stream 0 .. NT_STREAMS - 1 = [KIND:2][INPUT:2][OUTPUT:2].
  */
 static inline uint nt_stream(uint kind, uint in, uint out)
 {
@@ -105,11 +104,11 @@ static inline uint nt_stream(uint kind, uint in, uint out)
 }
 
 /**
- * @brief Nutzlast eines Knotentest-Pakets.
+ * @brief Payload of a node test packet.
  *
- * @param stream Strom (nt_stream()).
- * @param seq    Laufende Nummer im Strom, 18 Bit.
- * @return [STROM:6][NUMMER:18].
+ * @param stream Stream (nt_stream()).
+ * @param seq    Running number in the stream, 18 bits.
+ * @return [STREAM:6][NUMBER:18].
  */
 static inline uint32_t nt_payload(uint stream, uint32_t seq)
 {
@@ -117,12 +116,12 @@ static inline uint32_t nt_payload(uint stream, uint32_t seq)
 }
 
 /**
- * @brief Gesetzte oder freie Bits einer Adresse, aufsteigend.
+ * @brief Set or free bits of an address, ascending.
  *
- * @param x   Adresse.
- * @param set true: gesetzte Bits (Eingaenge), false: freie (Ausgaenge).
- * @param out Ziel, ::CUBE_DIMENSIONS Eintraege.
- * @return Anzahl.
+ * @param x   Address.
+ * @param set true: set bits (inputs), false: free bits (outputs).
+ * @param out Destination, ::CUBE_DIMENSIONS entries.
+ * @return Count.
  */
 static inline uint nt_bits(uint x, bool set, uint8_t *out)
 {
@@ -138,10 +137,10 @@ static inline uint nt_bits(uint x, bool set, uint8_t *out)
 }
 
 /**
- * @brief Wie viele Eingangsmasken ein Knoten bekommt.
+ * @brief How many input masks a node gets.
  *
- * @param x Pruefling.
- * @return Jeder Eingang einzeln, dazu alle zusammen (bei mehr als einem).
+ * @param x DUT.
+ * @return Each input on its own, plus all together (if more than one).
  */
 static inline uint nt_mask_count(uint x)
 {
@@ -150,10 +149,10 @@ static inline uint nt_mask_count(uint x)
 }
 
 /**
- * @brief Anzahl der Slots eines Pruefling.
+ * @brief Number of slots of a DUT.
  *
- * @param x Pruefling.
- * @return Eingangsmasken x 3 Lokalanteile x 2 (Einspeisen aus/an).
+ * @param x DUT.
+ * @return Input masks x 3 local shares x 2 (inject off/on).
  */
 static inline uint nt_cfg_count(uint x)
 {
@@ -161,22 +160,22 @@ static inline uint nt_cfg_count(uint x)
 }
 
 /**
- * @brief Erster Pruefling des Durchlaufs.
+ * @brief First DUT of the pass.
  *
- * @return NT_DUT, oder 1 wenn alle vierzehn geprueft werden.
+ * @return NT_DUT, or 1 if all fourteen are tested.
  */
 static inline uint nt_first_dut(void) { return NT_DUT ? NT_DUT : 1u; }
 /**
- * @brief Letzter Pruefling des Durchlaufs.
+ * @brief Last DUT of the pass.
  *
- * @return NT_DUT, oder 14 wenn alle vierzehn geprueft werden.
+ * @return NT_DUT, or 14 if all fourteen are tested.
  */
 static inline uint nt_last_dut(void)  { return NT_DUT ? NT_DUT : 14u; }
 
 /**
- * @brief Slots je Durchlauf.
+ * @brief Slots per pass.
  *
- * @return Summe von nt_cfg_count() ueber alle Pruefling.
+ * @return Sum of nt_cfg_count() over all DUTs.
  */
 static inline uint nt_slots(void)
 {
@@ -190,10 +189,10 @@ static inline uint nt_slots(void)
 }
 
 /**
- * @brief Konfiguration eines Slots.
+ * @brief Configuration of a slot.
  *
- * @param slot Slot im Durchlauf.
- * @param c    Ziel; liegt slot ausserhalb, ist alles 0.
+ * @param slot Slot in the pass.
+ * @param c    Destination; if slot is out of range, everything is 0.
  */
 static inline void nt_cfg_at(uint slot, nt_cfg_t *c)
 {
@@ -207,7 +206,7 @@ static inline void nt_cfg_at(uint slot, nt_cfg_t *c)
 
         uint8_t in[CUBE_DIMENSIONS];
         const uint k = nt_bits(x, true, in);
-        const uint m = slot / 6u;            /* Maskenindex */
+        const uint m = slot / 6u;            /* mask index */
         const uint r = slot % 6u;
 
         c->dut       = (uint8_t) x;
@@ -221,14 +220,14 @@ static inline void nt_cfg_at(uint slot, nt_cfg_t *c)
 }
 
 /**
- * @brief Zubringerweg fuer Eingang d von X.
+ * @brief Feed route for input d of X.
  *
- * Dimensionsfolge 0000 -> X, deren LETZTE Kante d ist.
+ * Dimension sequence 0000 -> X whose LAST edge is d.
  *
- * @param x    Pruefling.
- * @param d    Eingangsdimension von x.
- * @param dims Ziel, 4 Eintraege.
- * @return Hop-Zahl, popcount(x).
+ * @param x    DUT.
+ * @param d    Input dimension of x.
+ * @param dims Destination, 4 entries.
+ * @return Hop count, popcount(x).
  */
 static inline uint nt_feed_dims(uint x, uint d, uint8_t *dims)
 {
@@ -248,14 +247,14 @@ static inline uint nt_feed_dims(uint x, uint d, uint8_t *dims)
 }
 
 /**
- * @brief Abflussweg ueber Ausgang o von X.
+ * @brief Egress route over output o of X.
  *
- * Dimensionsfolge X -> 1111, deren ERSTE Kante o ist.
+ * Dimension sequence X -> 1111 whose FIRST edge is o.
  *
- * @param x    Pruefling.
- * @param o    Ausgangsdimension von x.
- * @param dims Ziel, 4 Eintraege.
- * @return Hop-Zahl, 4 - popcount(x).
+ * @param x    DUT.
+ * @param o    Output dimension of x.
+ * @param dims Destination, 4 entries.
+ * @return Hop count, 4 - popcount(x).
  */
 static inline uint nt_egress_dims(uint x, uint o, uint8_t *dims)
 {
@@ -275,11 +274,11 @@ static inline uint nt_egress_dims(uint x, uint o, uint8_t *dims)
 }
 
 /**
- * @brief Ueber welchen Senkeneingang der Abfluss ueber o ankommt.
+ * @brief On which sink input the egress over o arrives.
  *
- * @param x Pruefling.
- * @param o Ausgangsdimension von x.
- * @return Dimension der letzten Kante.
+ * @param x DUT.
+ * @param o Output dimension of x.
+ * @return Dimension of the last edge.
  */
 static inline uint nt_sink_dim(uint x, uint o)
 {

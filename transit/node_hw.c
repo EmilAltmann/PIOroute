@@ -9,62 +9,60 @@
 #include "cube_router.pio.h"
 #include "link_config.h"
 #include "packet.h"
-#include "knoten.h"
+#include "node_hw.h"
 
 /**
- * @file knoten.c
- * @brief Hardware-Schicht eines Transitknotens: Router, Eingangsstufen,
- *        Einspeiser.
+ * @file node_hw.c
+ * @brief Hardware layer of a transit node: router, input stages,
+ *        injector.
  *
- * Transitknoten des gerichteten 4D-Hypercubes.
+ * Transit node of the directed 4D hypercube.
  *
- * EIN Firmware-Image fuer alle Transitknoten. Die Knotenadresse
- * bestimmt, welche Dimensionen Ein- und welche Ausgang sind; alles
- * Uebrige leitet sich daraus ab und wird zur Laufzeit in das
- * PIO-Programm gepatcht.
+ * ONE firmware image for all transit nodes. The node address decides
+ * which dimensions are inputs and which are outputs; everything else
+ * follows from that and is patched into the PIO program at run time.
  *
- *   PIO0  k Eingangsstufen (gemeinsames Programm, Token-Ring)
- *         plus 4-k Einspeiser -- zusammen vier SMs; ungefuettert
- *         reicht ein Einspeiser nur den Token weiter
- *   PIO1  der Router, der auch lokal zustellt
+ *   PIO0  k input stages (shared program, token ring)
+ *         plus 4-k injectors -- four SMs together; when not fed, an
+ *         injector only passes the token on
+ *   PIO1  the router, which also delivers locally
  *
  * ------------------------------------------------------------
- * Pinbelegung
+ * Pin assignment
  * ------------------------------------------------------------
  *
- * Eingaenge benutzen den kanonischen 4-Pin-Block ihrer Dimension
- * (siehe packet.h). Ausgaenge koennen das nicht: Sie teilen sich
- * DATA und STROBE, damit im Router eine einzige Bitschleife
- * genuegt. Von ihrem Block bleibt daher nur READY.
+ * Inputs use the canonical 4-pin block of their dimension (see
+ * packet.h). Outputs cannot: they share DATA and STROBE so that a
+ * single bit loop in the router is enough. Of their block only READY
+ * remains.
  *
- *   2..17   kanonische Bloecke je Dimension
- *   18..20  SELECT je Ausgang        (SET-Gruppe, zusammenhaengend)
- *   21,22   INT_DATA, INT_STROBE     (intern)
- *   26,27   INT_READY, OUT_STROBE    (Side-Set-Paar)
+ *   2..17   canonical blocks per dimension
+ *   18..20  SELECT per output        (SET group, contiguous)
+ *   21,22   INT_DATA, INT_STROBE     (internal)
+ *   26,27   INT_READY, OUT_STROBE    (side-set pair)
  *   28      OUT_DATA
  *
- * Eine Verbindung entlang Dimension d von Knoten A nach B lautet
- * damit:
+ * A connection along dimension d from node A to B is thus:
  *
  *   A.28          -> B.LINK_DATA(d)
  *   A.27          -> B.LINK_STROBE(d)
- *   A.SEL[i]      -> B.LINK_SELECT(d)     i = Index von d unter As Ausgaengen
- *   B.LINK_READY(d) -> A.LINK_READY(d)    beidseitig dieselbe Pinnummer
+ *   A.SEL[i]      -> B.LINK_SELECT(d)     i = index of d among A's outputs
+ *   B.LINK_READY(d) -> A.LINK_READY(d)    same pin number on both sides
  */
 
-#define TOKEN_IRQ 0                   /**< IRQ-Flag, das als Arbitrierungs-Token umlaeuft */
+#define TOKEN_IRQ 0                   /**< IRQ flag that circulates as the arbitration token */
 
 uint input_dim[CUBE_DIMENSIONS];
 uint output_dim[CUBE_DIMENSIONS];
 uint input_count;
 uint output_count;
 
-/* Wo die Programme liegen; braucht das Neuaufsetzen. */
-static uint input_offset;             /**< Ladeadresse der Eingangsstufe */
-static uint relay_offset;             /**< Ladeadresse des Einspeisers */
-static uint router_offset;            /**< Ladeadresse des Routers */
+/* Where the programs are; needed by the rearm. */
+static uint input_offset;             /**< load address of the input stage */
+static uint relay_offset;             /**< load address of the injector */
+static uint router_offset;            /**< load address of the router */
 
-void knoten_topologie(void)
+void node_topology(void)
 {
     input_count  = 0;
     output_count = 0;
@@ -79,16 +77,16 @@ void knoten_topologie(void)
 }
 
 /**
- * @brief Router laden -- mit gepatchter Sprungtabelle und gepatchten
- *        READY-Leitungen.
+ * @brief Load the router -- with patched jump table and patched READY
+ *        lines.
  *
- * Die vier Tabelleneintraege und die drei WAIT-Instruktionen sind
- * das Einzige, was sich zwischen Transitknoten unterscheidet.
- * Deshalb wird das Programm hier kopiert und angepasst, statt fuer
- * jede Adresse eine eigene Variante zu uebersetzen.
+ * The four table entries and the three WAIT instructions are the only
+ * things that differ between transit nodes. So the program is copied
+ * and adapted here instead of compiling a separate variant for every
+ * address.
  *
- * @param pio PIO-Block des Routers.
- * @return Ladeadresse des Programms.
+ * @param pio PIO block of the router.
+ * @return Load address of the program.
  */
 static uint load_router(PIO pio)
 {
@@ -105,31 +103,30 @@ static uint load_router(PIO pio)
     }
 
     /*
-     * Sprungtabelle. Token < output_count zeigt auf den passenden
-     * Ausgangspfad, das darauffolgende Token auf die lokale
-     * Zustellung.
+     * Jump table. Token < output_count points to the matching output
+     * path, the token after that to local delivery.
      *
      * ------------------------------------------------------------
-     * Ungueltige Token muessen die Nutzlast trotzdem verbrauchen
+     * Invalid tokens must still consume the payload
      * ------------------------------------------------------------
      *
-     * Frueher zeigten die restlichen Eintraege zurueck auf entry.
-     * Das sollte das Paket verwerfen, verwarf aber nur das TOKEN:
-     * Die uebrigen 32 Bit lagen weiter auf dem internen Link, und
-     * entry las prompt zwei Nutzlastbits als naechstes Token. Damit
-     * war die Bitausrichtung des internen Links DAUERHAFT zerstoert
-     * -- ein einziges verrutschtes Token beim Einschalten genuegte,
-     * und der Knoten leitete von da an alles fehl.
+     * The remaining entries used to point back to entry. That was
+     * meant to discard the packet, but only discarded the TOKEN: the
+     * other 32 bits were still on the internal link, and entry
+     * promptly read two payload bits as the next token. That
+     * PERMANENTLY destroyed the bit alignment of the internal link --
+     * a single slipped token at power-up was enough, and from then on
+     * the node misrouted everything.
      *
-     * Betroffen waren nur Knoten mit weniger als drei Ausgaengen,
-     * denn nur dort gibt es ueberhaupt ungueltige Eintraege: bei
-     * einem Ausgang sind es zwei von vier.
+     * Only nodes with fewer than three outputs were affected, because
+     * only they have invalid entries at all: with one output it is two
+     * out of four.
      *
-     * Ein ungueltiges Token zeigt deshalb jetzt auf die lokale
-     * Zustellung. Dieser Pfad verbraucht genau die 32 Bit, die noch
-     * anliegen -- die Ausrichtung bleibt erhalten, der Knoten faengt
-     * sich nach dem naechsten Paket wieder, und das kaputte Paket
-     * landet sichtbar bei der CPU statt still im Netz.
+     * An invalid token therefore now points to local delivery. This
+     * path consumes exactly the 32 bits that are still pending -- the
+     * alignment is preserved, the node recovers after the next packet,
+     * and the broken packet ends up visibly at the CPU instead of
+     * silently in the network.
      */
     for (uint t = 0; t < 4; ++t) {
         uint16_t target;
@@ -142,16 +139,16 @@ static uint load_router(PIO pio)
             target = cube_router_offset_local_deliver;
         }
 
-        /* Ein unbedingtes JMP ist schlicht die Zieladresse. */
+        /* An unconditional JMP is simply the target address. */
         patched[cube_router_offset_jump_table + t] = target;
     }
 
     /*
-     * READY-Leitung je Ausgangspfad. Nur die unteren fuenf Bit der
-     * WAIT-Instruktion tragen die GPIO-Nummer.
+     * READY line per output path. Only the lower five bits of the
+     * WAIT instruction carry the GPIO number.
      */
     for (uint i = 0; i < output_count; ++i) {
-        /* +1: Der Pfad setzt erst SELECT, danach steht das WAIT. */
+        /* +1: the path sets SELECT first, the WAIT comes after it. */
         const uint16_t addr = forward_offset[i] + 1u;
 
         patched[addr] = (patched[addr] & (uint16_t) ~0x1Fu) |
@@ -159,14 +156,13 @@ static uint load_router(PIO pio)
     }
 
     /*
-     * Die gepatchte Tabelle ausgeben.
+     * Print the patched table.
      *
-     * Sprungtabelle und WAIT-Ziele sind das Einzige, was sich
-     * zwischen Knoten unterscheidet -- und beides entsteht zur
-     * Laufzeit. Steht hier etwas Falsches, sucht man sonst ewig in
-     * der Verdrahtung.
+     * Jump table and WAIT targets are the only things that differ
+     * between nodes -- and both are created at run time. If something
+     * is wrong here, you would otherwise search the wiring forever.
      */
-    printf("Router-Sprungtabelle:");
+    printf("Router jump table:");
     for (uint t = 0; t < 4; ++t) {
         printf(" [%u]=%u", t,
                (unsigned) patched[cube_router_offset_jump_table + t]);
@@ -177,7 +173,7 @@ static uint load_router(PIO pio)
            (unsigned) cube_router_offset_forward_c,
            (unsigned) cube_router_offset_local_deliver);
 
-    printf("Warte-GPIO je Ausgang:");
+    printf("Wait GPIO per output:");
     for (uint i = 0; i < output_count; ++i) {
         printf(" T%u->D%u=GP%u", i, output_dim[i],
                (unsigned) (patched[forward_offset[i] + 1u] & 0x1Fu));
@@ -191,29 +187,29 @@ static uint load_router(PIO pio)
 }
 
 /**
- * @brief Router-SM einrichten und starten.
+ * @brief Set up and start the router SM.
  *
- * @param pio    PIO-Block.
- * @param sm     State-Machine.
- * @param offset Ladeadresse aus load_router().
+ * @param pio    PIO block.
+ * @param sm     State machine.
+ * @param offset Load address from load_router().
  */
 static void init_router(PIO pio, uint sm, uint offset)
 {
     pio_sm_config config =
         cube_router_program_get_default_config(offset);
 
-    /* IN-Basis = INT_DATA, "wait 1 pin 1" trifft INT_STROBE. */
+    /* IN base = INT_DATA, "wait 1 pin 1" hits INT_STROBE. */
     sm_config_set_in_pins(&config, PIN_INT_DATA);
 
-    /* Side-Set = INT_READY (Bit 0) und OUT_STROBE (Bit 1). */
+    /* Side-set = INT_READY (bit 0) and OUT_STROBE (bit 1). */
     sm_config_set_sideset_pins(&config, PIN_INT_READY);
 
     sm_config_set_out_pins(&config, PIN_OUT_DATA, 1);
 
-    /* SET steuert die SELECT-Leitungen als zusammenhaengende Gruppe. */
+    /* SET drives the SELECT lines as a contiguous group. */
     sm_config_set_set_pins(&config, PIN_SEL_BASE, 3);
 
-    /* Shift-left, damit das Token in den unteren Bits landet. */
+    /* Shift left so that the token lands in the low bits. */
     sm_config_set_in_shift(&config, false, false, 32);
     sm_config_set_out_shift(&config, true, false, 32);
 
@@ -245,14 +241,14 @@ static void init_router(PIO pio, uint sm, uint offset)
 }
 
 /**
- * @brief Eine Eingangsstufe fuer Dimension dim einrichten.
+ * @brief Set up an input stage for dimension dim.
  *
- * Gestartet wird sie erst, wenn der Token im Ring liegt (knoten_init()).
+ * It is only started once the token is in the ring (node_init()).
  *
- * @param pio    PIO-Block der Eingangsstufen.
- * @param sm     State-Machine = Platz im Token-Ring.
- * @param offset Ladeadresse von input_stage.
- * @param dim    Eingangsdimension (kanonischer Pinblock).
+ * @param pio    PIO block of the input stages.
+ * @param sm     State machine = place in the token ring.
+ * @param offset Load address of input_stage.
+ * @param dim    Input dimension (canonical pin block).
  */
 static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
 {
@@ -262,31 +258,31 @@ static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
     pio_sm_config config =
         input_stage_program_get_default_config(offset);
 
-    /* IN-Basis = DATA; pin 1 = STROBE. */
+    /* IN base = DATA; pin 1 = STROBE. */
     sm_config_set_in_pins(&config, pin_data);
 
     /*
-     * JMP PIN prueft das eigene SELECT.
+     * JMP PIN checks our own SELECT.
      *
-     * Nicht ueber die IN-Gruppe, sondern ueber die eigene
-     * jmp_pin-Konfiguration: die Stufe muss SELECT pollen koennen,
-     * waehrend sie den Arbitrierungs-Token haelt, und dafuer
-     * braucht es einen Sprung statt eines Waits.
+     * Not through the IN group but through our own jmp_pin
+     * configuration: the stage has to be able to poll SELECT while it
+     * holds the arbitration token, and that needs a jump instead of a
+     * wait.
      */
     sm_config_set_jmp_pin(&config, LINK_SELECT(dim));
 
-    /* Side-Set = eigenes READY. */
+    /* Side-set = our own READY. */
     sm_config_set_sideset_pins(&config, pin_ready);
 
-    /* OUT und SET zeigen bei allen Stufen auf den internen Link. */
+    /* OUT and SET point to the internal link for all stages. */
     sm_config_set_out_pins(&config, PIN_INT_DATA, 1);
     sm_config_set_set_pins(&config, PIN_INT_STROBE, 1);
 
     /*
-     * Beide Richtungen shift-right: dann liegt das erste empfangene
-     * Bit auf Position 0 und wird beim Herausschieben zuerst wieder
-     * abgeholt. Nur so bleibt die Reihenfolge erhalten -- und das
-     * geht ausschliesslich bei genau 32 Bit auf.
+     * Both directions shift right: then the first bit received sits at
+     * position 0 and is fetched first again when shifting out. Only
+     * this way the order is preserved -- and that only works out with
+     * exactly 32 bits.
      */
     sm_config_set_in_shift(&config, true, false, 32);
     sm_config_set_out_shift(&config, true, false, 32);
@@ -308,23 +304,23 @@ static void init_input_stage(PIO pio, uint sm, uint offset, uint dim)
         (1u << PIN_INT_STROBE)
     );
 
-    /* Start erst, wenn der Token im Ring ist -- siehe main(). */
+    /* Start only once the token is in the ring -- see node_init(). */
     pio_sm_init(pio, sm, offset, &config);
 }
 
 /**
- * @brief Einspeiser laden.
+ * @brief Load the injector.
  *
- * Sein letzter Sprung zeigt in den gemeinsamen Relay-Teil der
- * Eingangsstufe. Dessen Adresse steht erst nach dem Laden fest,
- * deshalb wird die Instruktion direkt im Instruktionsspeicher
- * ueberschrieben -- nicht im Quellarray. Grund: pio_add_program
- * relociert JMP-Ziele automatisch um den Ladeoffset, was ein
- * vorab gepatchtes absolutes Ziel wieder verschieben wuerde.
+ * Its last jump points into the shared relay part of the input stage.
+ * That address is only known after loading, so the instruction is
+ * overwritten directly in instruction memory -- not in the source
+ * array. Reason: pio_add_program relocates JMP targets automatically
+ * by the load offset, which would shift a pre-patched absolute target
+ * again.
  *
- * @param pio          PIO-Block der Eingangsstufen.
- * @param input_offset Ladeadresse von input_stage.
- * @return Ladeadresse des Einspeisers.
+ * @param pio          PIO block of the input stages.
+ * @param input_offset Load address of input_stage.
+ * @return Load address of the injector.
  */
 static uint load_injector(PIO pio, uint input_offset)
 {
@@ -338,15 +334,15 @@ static uint load_injector(PIO pio, uint input_offset)
 }
 
 /**
- * @brief Einen Einspeiser (bzw. Token-Weiterreicher) einrichten.
+ * @brief Set up an injector (or token passer).
  *
- * Ungefuettert reicht er nur den Token weiter; deshalb bekommen alle
- * freien Ring-Plaetze dieses Programm.
+ * When not fed it only passes the token on; that is why all free ring
+ * slots get this program.
  *
- * @param pio          PIO-Block der Eingangsstufen.
- * @param sm           State-Machine = Platz im Token-Ring.
- * @param offset       Ladeadresse des Einspeisers.
- * @param input_offset Ladeadresse von input_stage (gemeinsamer Relay-Teil).
+ * @param pio          PIO block of the input stages.
+ * @param sm           State machine = place in the token ring.
+ * @param offset       Load address of the injector.
+ * @param input_offset Load address of input_stage (shared relay part).
  */
 static void init_injector(
     PIO pio,
@@ -357,22 +353,22 @@ static void init_injector(
     pio_sm_config config =
         injector_program_get_default_config(offset);
 
-    /* Wie die Eingangsstufe: OUT und SET auf den internen Link. */
+    /* Like the input stage: OUT and SET onto the internal link. */
     sm_config_set_out_pins(&config, PIN_INT_DATA, 1);
     sm_config_set_set_pins(&config, PIN_INT_STROBE, 1);
     sm_config_set_out_shift(&config, true, false, 32);
 
     /*
-     * "Habe ich Arbeit?" -- X wird alles Einsen, solange die
-     * TX-FIFO weniger als ein Wort enthaelt.
+     * "Do I have work?" -- X becomes all ones as long as the TX FIFO
+     * holds less than one word.
      */
     sm_config_set_mov_status(&config, STATUS_TX_LESSTHAN, 1);
 
     sm_config_set_sideset_pins(&config, PIN_INJECT_SIDESET);
 
     /*
-     * Nach dem gemeinsamen Relay zurueck in den EIGENEN Vorspann,
-     * nicht in die Eingangsstufe.
+     * After the shared relay, back into OUR OWN prologue, not into the
+     * input stage.
      */
     sm_config_set_wrap(&config, offset,
                        input_offset + input_stage_program.length - 1);
@@ -382,9 +378,9 @@ static void init_injector(
     pio_sm_init(pio, sm, offset, &config);
 }
 
-void knoten_init(void)
+void node_init(void)
 {
-    /* Eingangspins definiert auf Eingang mit Pulldown. */
+    /* Input pins defined as inputs with pull-down. */
     for (uint i = 0; i < input_count; ++i) {
         const uint base = LINK_DATA(input_dim[i]);
 
@@ -403,11 +399,11 @@ void knoten_init(void)
         gpio_set_pulls(pin, false, true);
     }
 
-    /* PIO1: Router mit gepatchtem Programm. */
+    /* PIO1: router with patched program. */
     router_offset = load_router(pio1);
     init_router(pio1, 0, router_offset);
 
-    /* PIO0: Eingangsstufen plus Einspeiser. */
+    /* PIO0: input stages plus injector. */
     input_offset = pio_add_program(pio0, &input_stage_program);
 
     for (uint i = 0; i < input_count; ++i) {
@@ -415,10 +411,9 @@ void knoten_init(void)
     }
 
     /*
-     * Die freien Ring-Plaetze bekommen ebenfalls den Einspeiser.
-     * Ungefuettert verhaelt er sich exakt wie ein reiner
-     * Token-Weiterreicher -- ein eigenes Programm dafuer braucht es
-     * deshalb nicht mehr.
+     * The free ring slots get the injector too. When not fed, it
+     * behaves exactly like a plain token passer -- so a separate
+     * program for that is no longer needed.
      */
     relay_offset = load_injector(pio0, input_offset);
 
@@ -427,9 +422,9 @@ void knoten_init(void)
     }
 
     /*
-     * Token in den Ring geben, BEVOR die SMs laufen. Genau ein Flag
-     * darf gesetzt sein -- das ist die Exklusivitaet, die ein
-     * einzelnes IRQ-Flag als Mutex nicht liefern kann.
+     * Put the token into the ring BEFORE the SMs run. Exactly one flag
+     * may be set -- that is the exclusivity a single IRQ flag as a
+     * mutex cannot provide.
      */
     pio_sm_exec(pio0, 0, pio_encode_irq_set(false, TOKEN_IRQ));
 
@@ -439,20 +434,20 @@ void knoten_init(void)
 }
 
 /*
- * Alles neu aufsetzen -- Eingangsstufen, Einspeiser, Router und
- * der Arbitrierungs-Token.
+ * Rearm everything -- input stages, injector, router and the
+ * arbitration token.
  *
- * Das ist der Kern des Verfahrens. Bisher vergiftete ein einmal
- * verkeilter Knoten jede spaetere Messung, und nur ein
- * Wuerfel-Reset mit drei Sekunden Anlauf half. Hier genuegen
- * Mikrosekunden, weil der Slot mit einem beweisbar leeren Netz
- * beginnt: Der vorige Sender schweigt seit GUARD Millisekunden,
- * es ist also nichts unterwegs, das zerrissen werden koennte.
+ * This is the core of the method. Before, a node that had jammed once
+ * poisoned every later measurement, and only a cube reset with three
+ * seconds of startup helped. Here microseconds are enough, because
+ * the slot starts with a provably empty network: the previous sender
+ * has been silent for GUARD milliseconds, so nothing is in flight
+ * that could be torn apart.
  *
- * Damit ist jeder Slot eine eigenstaendige Messung. Ein Fehler in
- * Slot 40 verfaelscht Slot 41 nicht mehr.
+ * So every slot is a measurement of its own. An error in slot 40 no
+ * longer distorts slot 41.
  */
-void knoten_rearm(void)
+void node_rearm(void)
 {
     for (uint sm = 0; sm < 4; ++sm) {
         pio_sm_set_enabled(pio0, sm, false);
@@ -467,7 +462,7 @@ void knoten_rearm(void)
     pio_sm_clear_fifos(pio1, 0);
     pio_sm_restart(pio1, 0);
 
-    /* Leitungen in die Ruhestellung, wie beim Kaltstart. */
+    /* Lines to their idle state, as at a cold start. */
     pio_sm_set_pins_with_mask(
         pio1, 0, 0,
         (7u << PIN_SEL_BASE)   |
@@ -486,8 +481,8 @@ void knoten_rearm(void)
     }
 
     /*
-     * Einsprungpunkte. Nach pio_sm_set_pins_with_mask, denn das
-     * fuehrt selbst Instruktionen auf der SM aus.
+     * Entry points. After pio_sm_set_pins_with_mask, because that
+     * itself executes instructions on the SM.
      */
     pio_sm_exec(pio1, 0,
                 pio_encode_jmp(router_offset + cube_router_offset_entry));
@@ -501,12 +496,12 @@ void knoten_rearm(void)
     }
 
     /*
-     * Genau EIN Token im Ring.
+     * Exactly ONE token in the ring.
      *
-     * Erst alle acht Flags loeschen: Bliebe eines aus der letzten
-     * Runde stehen, haetten zwei Stufen gleichzeitig Zugriff auf
-     * den internen Link -- und der Ring als Mutex waere still
-     * kaputt, statt laut.
+     * Clear all eight flags first: if one were left over from the last
+     * round, two stages would have access to the internal link at the
+     * same time -- and the ring as a mutex would be broken silently
+     * instead of loudly.
      */
     for (uint i = 0; i < 8; ++i) {
         pio_interrupt_clear(pio0, i);
@@ -522,26 +517,26 @@ void knoten_rearm(void)
 }
 
 /*
- * PC-Karte der Eingangsstufe -- zum Lesen der Felder pc_fehler und
- * pc_ende in WLNODE und NTDUT (Kodierung siehe wl_pcs):
- *   0        wartet auf den eigenen Token   (Ruhe)
- *   1        prueft SELECT
- *   2, 3     reicht den Token weiter        (Ruhe)
- *   5        mitten im Paket, wartet auf ein Strobe
- *   12, 15   wartet auf den Router (interner Link)
- *   23       gibt den Token nach dem Relay zurueck
+ * PC map of the input stage -- for reading the fields pc_error and
+ * pc_end in WLNODE and NTDUT (encoding see node_pcs):
+ *   0        waits for its own token        (idle)
+ *   1        checks SELECT
+ *   2, 3     passes the token on            (idle)
+ *   5        in the middle of a packet, waits for a strobe
+ *   12, 15   waits for the router (internal link)
+ *   23       hands the token back after the relay
  *
- * Im Leerlauf kreisen alle Stufen zwischen 0 und 3, weil der
- * Token umlaeuft. Der Router steht dann auf 6.
+ * When idle, all stages circle between 0 and 3 because the token
+ * circulates. The router then sits at 6.
  */
 
 /*
- * Vier PIO0-SMs und der Router in einem Wort, je sechs Bit:
- *   Bits 0..23   SM0..SM3, PC relativ zur Eingangsstufe (0..23);
- *                Einspeiser im eigenen Vorspann: 32 + PC
- *   Bits 24..29  Router-PC (absolut, Programm liegt bei 0)
+ * Four PIO0 SMs and the router in one word, six bits each:
+ *   bits 0..23   SM0..SM3, PC relative to the input stage (0..23);
+ *                injector in its own prologue: 32 + PC
+ *   bits 24..29  router PC (absolute, the program sits at 0)
  */
-uint32_t knoten_pcs(void)
+uint32_t node_pcs(void)
 {
     uint32_t v = 0;
 

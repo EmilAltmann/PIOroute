@@ -1,34 +1,33 @@
 #!/bin/bash
 # ============================================================
-# Messlaeufe aufzeichnen und auswerten
+# Record and analyze measurement runs
 # ============================================================
 #
-#   bench lauf [durchlaeufe] [verzeichnis]     Einzelpfad-Benchmark
-#   bench last [durchlaeufe] [verzeichnis]     Lastbetrieb
-#   bench knoten <adr|alle> [durchlaeufe]      Knotentest (baut, flasht)
-#   bench auswerten <verzeichnis>
-#   bench plan [von] [bis]
+#   bench run [passes] [directory]          single-path benchmark
+#   bench workload [passes] [directory]     workload
+#   bench node <addr|all> [passes]          node test (builds, flashes)
+#   bench analyze <directory>
+#   bench plan [from] [to]
 #
-# lauf und last setzen voraus, dass alle 16 Boards die passende
-# Firmware tragen (bauen, dann tools/bootsel flash-alle).
+# run and workload assume that all 16 boards carry the matching
+# firmware (build, then tools/bootsel flash-all).
 #
-# Der Ablauf im Ganzen:
+# The procedure as a whole:
 #
-#   1. Fuer jedes Board aus boards.map laeuft ein Leser, der sich
-#      ueber die SERIENNUMMER bindet -- nicht ueber /dev/ttyACMn.
-#      Die Nummern wandern beim Wiederanmelden, die Seriennummer
-#      nicht. Genau daran sind frueher reihenweise Messungen
-#      gescheitert.
+#   1. For every board from boards.map a reader runs that binds by
+#      SERIAL NUMBER -- not by /dev/ttyACMn. The numbers move around
+#      when devices re-enumerate, the serial number does not. That is
+#      exactly where measurements used to fail one after another.
 #
-#   2. Die Quelle bekommt ein 'r'. Sie zieht die RUN-Leitung,
-#      laesst sie los -- und damit starten die Uhren aller
-#      fuenfzehn Knoten gemeinsam. Ab hier rechnet jeder denselben
-#      Zeitplan aus, ohne dass ein Steuerbyte noetig waere.
+#   2. The source gets an 'r'. It pulls the RUN line, releases it --
+#      and with that the clocks of all fifteen nodes start together.
+#      From here on each of them computes the same schedule, without
+#      any control byte being needed.
 #
-#   3. Nach Ablauf werten wir aus.
+#   3. When it is over, we analyze.
 #
-# Die Leser verbinden sich selbsttaetig neu. Sie muessen das auch:
-# Der Reset meldet fuenfzehn USB-Geraete ab und wieder an.
+# The readers reconnect by themselves. They have to: the reset makes
+# fifteen USB devices disconnect and reconnect.
 # ============================================================
 
 set -u
@@ -37,226 +36,225 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAP="$ROOT/tools/boards.map"
 COMMON="$ROOT/common"
 
-# Konstante aus einem Header in common/ lesen: konst <datei> <name>
-konst() {
+# Read a constant from a header in common/: const <file> <name>
+const() {
     sed -n "s/^#define $2[[:space:]]\+\([0-9]\+\)u\?.*/\1/p" "$COMMON/$1" \
         | head -1
 }
 
-SLOT_MS="$(konst slot.h SLOT_MS)"
-START_MS="$(konst slot.h SLOT_START_MS)"
-GUARD_MS="$(konst slot.h SLOT_GUARD_MS)"
-EPOCH_MS="$(konst slot.h SLOT_EPOCH_MS)"
-PFADE="$(konst bench.h BENCH_PATHS)"
+SLOT_MS="$(const slot.h SLOT_MS)"
+START_MS="$(const slot.h SLOT_START_MS)"
+GUARD_MS="$(const slot.h SLOT_GUARD_MS)"
+EPOCH_MS="$(const slot.h SLOT_EPOCH_MS)"
+SLOTS="$(const bench.h BENCH_PATHS)"
 SEND_MS=$(( SLOT_MS - START_MS - GUARD_MS ))
-RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
+PASS_S=$(( SLOTS * SLOT_MS / 1000 ))
 
-# Geraet einer Seriennummer, oder leer.
-geraet() {
+# Device of a serial number, or empty.
+device() {
     ls /dev/serial/by-id/*_"$1"-if00 2>/dev/null | head -1
 }
 
-# Ein Board mitschneiden, bis die Frist abgelaufen ist.
-leser() {
-    local ser="$1" out="$2" ende="$3" link rest
+# Record one board until the deadline has passed.
+reader() {
+    local ser="$1" out="$2" end="$3" link left
 
     while :; do
-        rest=$(( ende - $(date +%s) ))
-        [ "$rest" -gt 0 ] || break
+        left=$(( end - $(date +%s) ))
+        [ "$left" -gt 0 ] || break
 
-        link="$(geraet "$ser")"
+        link="$(device "$ser")"
 
         if [ -n "$link" ]; then
             stty -F "$link" raw -echo 115200 2>/dev/null
-            timeout "$rest" cat "$link" >> "$out" 2>/dev/null
+            timeout "$left" cat "$link" >> "$out" 2>/dev/null
         else
             sleep 0.3
         fi
     done
 }
 
-cmd_lauf() {
-    local runden="${1:-1}"
-    local dir="${2:-$ROOT/messungen/$(date +%Y%m%d-%H%M%S)}"
-    local dauer=$(( EPOCH_MS / 1000 + runden * RUNDE_S + 20 ))
-    local ende=$(( $(date +%s) + dauer ))
-    local addr ser n=0 fehlt=""
+cmd_run() {
+    local passes="${1:-1}"
+    local dir="${2:-$ROOT/measurements/$(date +%Y%m%d-%H%M%S)}"
+    local duration=$(( EPOCH_MS / 1000 + passes * PASS_S + 20 ))
+    local end=$(( $(date +%s) + duration ))
+    local addr ser n=0 missing=""
 
     mkdir -p "$dir"
 
-    echo "${TITEL:-Einzelpfad-Benchmark}"
-    echo "  $PFADE Slots je Durchlauf, Slot ${SLOT_MS} ms (${SEND_MS} ms Messfenster)"
-    echo "  $runden Durchlauf/Durchlaeufe zu je ${RUNDE_S} s"
-    echo "  Gesamtdauer rund $(( dauer / 60 )) min $(( dauer % 60 )) s"
-    echo "  Ablage: $dir"
+    echo "${TITLE:-Single-path benchmark}"
+    echo "  $SLOTS slots per pass, slot ${SLOT_MS} ms (${SEND_MS} ms measurement window)"
+    echo "  $passes pass(es) of ${PASS_S} s each"
+    echo "  total duration about $(( duration / 60 )) min $(( duration % 60 )) s"
+    echo "  output: $dir"
     echo
 
     while read -r addr ser; do
         [ -n "$addr" ] || continue
 
-        # Auch fehlende Boards bekommen einen Leser: Direkt nach dem
-        # Flashen melden sie sich erst Sekunden spaeter wieder an,
-        # und der Leser wartet ohnehin auf sein Geraet.
-        if [ -z "$(geraet "$ser")" ]; then
-            fehlt="$fehlt $addr"
+        # Missing boards get a reader too: right after flashing they
+        # only reconnect seconds later, and the reader waits for its
+        # device anyway.
+        if [ -z "$(device "$ser")" ]; then
+            missing="$missing $addr"
         fi
 
         : > "$dir/$addr.log"
-        leser "$ser" "$dir/$addr.log" "$ende" &
+        reader "$ser" "$dir/$addr.log" "$end" &
         n=$(( n + 1 ))
     done < "$MAP"
 
-    echo "$n Leser gestartet."
+    echo "$n readers started."
 
-    if [ -n "$fehlt" ]; then
-        echo "Gerade nicht am USB:$fehlt"
-        echo "  Ihre Leser warten; erscheinen sie nicht bis zum Reset,"
-        echo "  fehlen ihre Messungen. Ein Pfad ist nur messbar, wenn sein"
-        echo "  ZIEL mitschneidet."
+    if [ -n "$missing" ]; then
+        echo "Not on USB right now:$missing"
+        echo "  Their readers wait; if they do not appear by the reset,"
+        echo "  their measurements are missing. A path can only be measured"
+        echo "  if its TARGET is recording."
     fi
     echo
 
     sleep 2
 
-    local quelle
-    quelle="$(geraet "$(awk '$1=="0000"{print $2}' "$MAP")")"
+    local source
+    source="$(device "$(awk '$1=="0000"{print $2}' "$MAP")")"
 
-    if [ -z "$quelle" ]; then
-        echo "Die Quelle haengt nicht am USB -- ohne sie gibt es keinen" >&2
-        echo "gemeinsamen Nullpunkt. Abbruch." >&2
+    if [ -z "$source" ]; then
+        echo "The source is not on USB -- without it there is no" >&2
+        echo "common zero point. Aborting." >&2
         kill $(jobs -p) 2>/dev/null
         return 1
     fi
 
-    echo "Reset ausgeloest, Slot 0 beginnt in $(( EPOCH_MS / 1000 )) s."
-    printf 'r' > "$quelle"
+    echo "Reset triggered, slot 0 begins in $(( EPOCH_MS / 1000 )) s."
+    printf 'r' > "$source"
 
     # ------------------------------------------------------------
-    # Alles vor dem Reset wegwerfen
+    # Throw away everything before the reset
     # ------------------------------------------------------------
     #
-    # Vor dem Reset laufen die Uhren der Boards NICHT synchron --
-    # jedes ist zuletzt zu einem anderen Zeitpunkt gestartet.
-    # Dieselbe Slotnummer meint dann auf zwei Boards verschiedene
-    # Augenblicke, und das sieht in der Auswertung aus wie
-    # abgegriffener Fremdverkehr.
+    # Before the reset the clocks of the boards do NOT run in sync --
+    # each one last started at a different time. The same slot number
+    # then means different moments on two boards, and in the analysis
+    # that looks like intercepted foreign traffic.
     #
-    # Fuenf Sekunden liegen sicher dazwischen: Der Reset ist nach
-    # rund zwei Sekunden verdaut, die erste Messzeile kommt erst
-    # nach $(( EPOCH_MS / 1000 + SLOT_MS / 1000 )) Sekunden. Die
-    # Leser haengen mit >> an, ein Leeren wirkt also sofort.
+    # Five seconds are safely in between: the reset is digested after
+    # about two seconds, the first measurement line only comes after
+    # $(( EPOCH_MS / 1000 + SLOT_MS / 1000 )) seconds. The readers
+    # append with >>, so truncating takes effect immediately.
     sleep 5
     while read -r addr ser; do
         [ -n "$addr" ] && [ -f "$dir/$addr.log" ] && : > "$dir/$addr.log"
     done < "$MAP"
-    echo "Vorlauf verworfen, Messung laeuft."
+    echo "Lead time discarded, measurement running."
 
     wait
 
     echo
-    echo "Mitschnitt beendet."
-    cmd_auswerten "$dir"
+    echo "Recording finished."
+    cmd_analyze "$dir"
 }
 
-cmd_auswerten() {
-    # Welcher Modus lief, steht in den Protokollen selbst.
+cmd_analyze() {
+    # Which mode ran is written in the logs themselves.
     if grep -qs "^NTRX " "$1"/*.log; then
-        python3 "$ROOT/tools/knoten_auswertung.py" "$1" "$SEND_MS"
+        python3 "$ROOT/tools/analyze_nodetest.py" "$1" "$SEND_MS"
     elif grep -qs "^WLRX " "$1"/*.log; then
-        python3 "$ROOT/tools/last_auswertung.py" "$1" "$SEND_MS"
+        python3 "$ROOT/tools/analyze_workload.py" "$1" "$SEND_MS"
     else
-        python3 "$ROOT/tools/bench_auswertung.py" "$1" "$SEND_MS"
+        python3 "$ROOT/tools/analyze_bench.py" "$1" "$SEND_MS"
     fi
 }
 
-# Knotentest: bauen, alle 16 flashen, messen, auswerten.
+# Node test: build, flash all 16, measure, analyze.
 #
-# Alle Boards muessen denselben Pruefling kennen -- sie leiten den
-# Zeitplan unabhaengig voneinander daraus ab. Deshalb wird hier
-# immer der ganze Wuerfel neu geflasht.
-cmd_knoten() {
-    local dut="${1:-}" runden="${2:-5}"
-    if ! [[ "$dut" =~ ^[01]{4}$ || "$dut" == alle ]] || \
+# All boards have to know the same DUT -- they derive the schedule
+# from it independently of each other. That is why the whole cube is
+# always reflashed here.
+cmd_node() {
+    local dut="${1:-}" passes="${2:-5}"
+    if ! [[ "$dut" =~ ^[01]{4}$ || "$dut" == all ]] || \
        [ "$dut" = 0000 ] || [ "$dut" = 1111 ]; then
-        echo "Aufruf: bench knoten <adresse|alle> [durchlaeufe]" >&2
-        echo "  z.B.  bench knoten 1110 5" >&2
+        echo "Usage: bench node <address|all> [passes]" >&2
+        echo "  e.g.  bench node 1110 5" >&2
         return 1
     fi
 
-    if [ -n "${KEIN_FLASH:-}" ]; then
-        echo "KEIN_FLASH gesetzt: nur bauen, die Boards muessen die passende Firmware schon haben."
-        python3 "$ROOT/tools/firmware.py" bauen --nodetest "$dut" || return 1
+    if [ -n "${NO_FLASH:-}" ]; then
+        echo "NO_FLASH set: build only, the boards must already carry the matching firmware."
+        python3 "$ROOT/tools/firmware.py" build --nodetest "$dut" || return 1
     else
-        python3 "$ROOT/tools/firmware.py" aufspielen --nodetest "$dut" || {
-            echo "Bauen oder Flashen fehlgeschlagen -- Abbruch." >&2
-            echo "Einzelne Boards nachflashen: tools/firmware.py flashen <adr>," >&2
-            echo "dann mit KEIN_FLASH=1 neu starten." >&2
+        python3 "$ROOT/tools/firmware.py" deploy --nodetest "$dut" || {
+            echo "Build or flash failed -- aborting." >&2
+            echo "Reflash single boards: tools/firmware.py flash <addr>," >&2
+            echo "then start again with NO_FLASH=1." >&2
             return 1
         }
     fi
 
-    # Warten, bis alle wieder am USB sind.
+    # Wait until all are back on USB.
     local n w
     for w in $(seq 1 30); do
         n=0
         while read -r a ser; do
-            [ -n "$(geraet "$ser")" ] && n=$((n + 1))
+            [ -n "$(device "$ser")" ] && n=$((n + 1))
         done < "$MAP"
         [ "$n" -eq 16 ] && break
         sleep 1
     done
 
-    # Slots je Durchlauf: je Pruefling (Eingaenge einzeln + alle) x 6.
-    local x k slots=0 von=1 bis=14
-    if [ "$dut" != alle ]; then von=$((2#$dut)); bis=$von; fi
-    for x in $(seq "$von" "$bis"); do
+    # Slots per pass: per DUT (inputs on their own + all) x 6.
+    local x k slots=0 from=1 to=14
+    if [ "$dut" != all ]; then from=$((2#$dut)); to=$from; fi
+    for x in $(seq "$from" "$to"); do
         k=0
         for b in 0 1 2 3; do k=$(( k + ((x >> b) & 1) )); done
         [ "$k" -gt 1 ] && k=$((k + 1))
         slots=$(( slots + k * 6 ))
     done
 
-    PFADE="$slots"
-    TITEL="Knotentest $dut"
-    RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
-    cmd_lauf "$runden" "$ROOT/messungen/knoten-$dut-$(date +%Y%m%d-%H%M%S)"
+    SLOTS="$slots"
+    TITLE="Node test $dut"
+    PASS_S=$(( SLOTS * SLOT_MS / 1000 ))
+    cmd_run "$passes" "$ROOT/measurements/node-$dut-$(date +%Y%m%d-%H%M%S)"
 }
 
-# Lastbetrieb: gleiche Aufzeichnung, anderer Slotplan.
-cmd_last() {
-    local stufen strat
-    stufen="$(sed -n 's/^#define WL_LEVELS[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
+# Workload: same recording, different slot plan.
+cmd_workload() {
+    local levels strat
+    levels="$(sed -n 's/^#define WL_LEVELS[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
               "$ROOT/common/workload.h")"
     strat="$(sed -n 's/^#define WL_STRATEGIES[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
               "$ROOT/common/workload.h")"
-    PFADE=$(( stufen * strat ))
-    RUNDE_S=$(( PFADE * SLOT_MS / 1000 ))
-    TITEL="Lastbetrieb"
-    echo "Lastbetrieb -- die Boards muessen mit -DCUBE_WORKLOAD=ON gebaut sein."
-    cmd_lauf "${1:-5}" "${2:-$ROOT/messungen/last-$(date +%Y%m%d-%H%M%S)}"
+    SLOTS=$(( levels * strat ))
+    PASS_S=$(( SLOTS * SLOT_MS / 1000 ))
+    TITLE="Workload"
+    echo "Workload -- the boards must be built with -DCUBE_WORKLOAD=ON."
+    cmd_run "${1:-5}" "${2:-$ROOT/measurements/workload-$(date +%Y%m%d-%H%M%S)}"
 }
 
-# Welcher Pfad steckt in welchem Slot?
+# Which path is in which slot?
 cmd_plan() {
     python3 - "$ROOT" "${1:-0}" "${2:-151}" <<'PY'
 import sys, importlib.util
 root, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 spec = importlib.util.spec_from_file_location(
-    "b", root + "/tools/bench_auswertung.py")
+    "b", root + "/tools/analyze_bench.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 for i in range(a, min(b + 1, len(m.PATHS))):
     p = m.PATHS[i]
-    print(f"{i:>4}  {m.weg(p):<26} hops={p['hops']} "
-          f"sender={m.adr(p['start'])} ziel={m.adr(p['target'])}")
+    print(f"{i:>4}  {m.path_str(p):<26} hops={p['hops']} "
+          f"sender={m.addr(p['start'])} target={m.addr(p['target'])}")
 PY
 }
 
-case "${1:-lauf}" in
-    lauf)      shift; cmd_lauf "$@" ;;
-    last)      shift; cmd_last "$@" ;;
-    knoten)    shift; cmd_knoten "$@" ;;
-    auswerten) shift; cmd_auswerten "$@" ;;
+case "${1:-run}" in
+    run)       shift; cmd_run "$@" ;;
+    workload)  shift; cmd_workload "$@" ;;
+    node)      shift; cmd_node "$@" ;;
+    analyze)   shift; cmd_analyze "$@" ;;
     plan)      shift; cmd_plan "$@" ;;
-    *) echo "Aufruf: bench {lauf [durchl.] [verz] | last [durchl.] [verz] | knoten <adr|alle> [durchl.] | auswerten <verz> | plan [von] [bis]}" >&2 ;;
+    *) echo "Usage: bench {run [passes] [dir] | workload [passes] [dir] | node <addr|all> [passes] | analyze <dir> | plan [from] [to]}" >&2 ;;
 esac

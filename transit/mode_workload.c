@@ -1,0 +1,288 @@
+#include <stdio.h>
+
+#include "pico/stdlib.h"
+#include "pico/multicore.h"
+
+#include "packet.h"
+#include "slot.h"
+#include "workload.h"
+#include "report.h"
+#include "node_hw.h"
+
+/**
+ * @file transit/mode_workload.c
+ * @brief Workload, transit node: accept requests, respond after a random time.
+ *
+ * ============================================================
+ * Workload -- transit node as the server
+ * ============================================================
+ *
+ * Core 0 does three things in turn, none of them blocking:
+ *
+ *   1. fetch locally delivered requests and put them into the queue
+ *      with a random due time
+ *   2. inject the oldest due response, if the injector has room
+ *   3. account and rearm at the slot boundary
+ *
+ * Meanwhile the PIO forwards whatever only passes through -- without
+ * the CPU. That is exactly where the competition arises: the injector
+ * only gets the internal link when the token comes by, and has to
+ * share it with the input stages.
+ *
+ * "wait" is the time from a response being due to its handover to the
+ * injector. With an empty network it stays close to zero; if it grows,
+ * the network is congested behind this node.
+ */
+
+/**
+ * @brief Slot report of the transit node, from core 0 to core 1.
+ */
+typedef struct {
+    uint16_t slot;                /**< slot in the pass */
+    uint16_t pass;                /**< pass since the reset */
+    uint32_t rx;                  /**< requests received */
+    uint32_t gaps;                /**< sequence gaps */
+    int32_t  first;               /**< first number seen, -1 = none */
+    uint32_t answered;            /**< requests answered */
+    uint32_t dropped;             /**< requests dropped (queue full) */
+    uint32_t open;                /**< requests unanswered at the end of the slot */
+    uint32_t wait_sum;            /**< sum of the waiting times in us */
+    uint32_t wait_max;            /**< longest waiting time in us */
+    uint32_t queue_max;           /**< longest queue */
+    uint32_t stray;               /**< packets delivered here by mistake */
+    uint32_t stray_req;           /**< bit mask: foreign targets */
+    int32_t  first_err;           /**< us from slot start, -1 = none */
+    /**
+     * Snapshots for debugging: the raw word of the first stray packet,
+     * the program counters of all state machines at that moment -- and
+     * once more at the end of the slot, when the network should be
+     * empty. If an input stage sits in the middle of a packet there
+     * (PC 5), it lost a strobe and is waiting for one that never
+     * comes.
+     */
+    uint32_t word;
+    uint32_t pc_err;              /**< program counters at the first error (node_pcs()) */
+    uint32_t pc_end;              /**< program counters at the end of the slot (node_pcs()) */
+} report_t;
+
+static report_t          report;      /**< storage of the latest slot report */
+static volatile uint32_t report_seq;  /**< number of the latest report */
+
+/**
+ * @brief Core 1: print slot reports.
+ */
+static void core1_main(void)
+{
+    uint32_t seen    = 0;
+    uint32_t reports = 0;
+    char here[8];
+
+    addr_str(NODE_ADDRESS, here);
+
+    while (true) {
+        if (REPORT_NEW(report_seq, seen)) {
+            version_report(&reports, here);
+
+            const report_t r = report;
+
+            printf("WLNODE slot=%u pass=%u node=%s route=%s "
+                   "offered=%lu requests=%lu gaps=%lu first=%ld "
+                   "responses=%lu dropped=%lu open=%lu "
+                   "wait_mean=%lu wait_max=%lu queue_max=%lu "
+                   "stray=%lu stray_targets=%04lx first_error_us=%ld "
+                   "word=%08lx pc_error=%08lx pc_end=%08lx\n",
+                   (unsigned) r.slot, (unsigned) r.pass, here,
+                   wl_strategy_name(wl_strategy(r.slot)),
+                   (unsigned long) wl_rate[wl_level(r.slot)],
+                   (unsigned long) r.rx,
+                   (unsigned long) r.gaps,
+                   (long) r.first,
+                   (unsigned long) r.answered,
+                   (unsigned long) r.dropped,
+                   (unsigned long) r.open,
+                   (unsigned long) (r.answered ? r.wait_sum / r.answered
+                                               : 0u),
+                   (unsigned long) r.wait_max,
+                   (unsigned long) r.queue_max,
+                   (unsigned long) r.stray,
+                   (unsigned long) r.stray_req,
+                   (long) r.first_err,
+                   (unsigned long) r.word,
+                   (unsigned long) r.pc_err,
+                   (unsigned long) r.pc_end);
+        }
+
+        tight_loop_contents();
+    }
+}
+
+void mode_run(void)
+{
+    uint32_t diag_word = 0, diag_pc_err = 0;
+
+    /* Queue of open requests: due time and number. */
+    static uint32_t q_due[WL_QUEUE];
+    static uint32_t q_seq[WL_QUEUE];
+    uint q_head = 0, q_count = 0;
+    uint32_t last_due = 0;
+
+    slot_pos_t now = { -1, 0, 0 };
+    slot_win_t win = { 0, 0, 0, 0 };
+    int32_t  cur = -2;
+    uint32_t rng = 0x9e3779b9u ^ (NODE_ADDRESS * 0x85ebca6bu);
+
+    uint32_t resp_tpl = 0;
+    uint     resp_shift = 0;
+
+    uint32_t rx = 0, gaps = 0, lastseq = 0, answered = 0, dropped = 0;
+    uint32_t wait_sum = 0, wait_max = 0, queue_max = 0, stray = 0;
+    uint32_t stray_req = 0;
+    int32_t  firstseq = -1;
+    int32_t  first_err = -1;
+
+    printf("Workload: %u slots, processing time 0..%u us, "
+           "injector SM %u, marker %x.\n",
+           (unsigned) WL_SLOTS, (unsigned) WL_DELAY_MAX_US,
+           input_count, (unsigned) NODE_ADDRESS);
+
+    multicore_launch_core1(core1_main);
+
+    while (true) {
+        const uint64_t t   = time_us_64();
+        const uint32_t t32 = (uint32_t) t;
+
+        if (t >= win.end) {
+            if (cur >= 0) {
+                const report_t r = {
+                    .slot      = now.slot,
+                    .pass      = now.pass,
+                    .rx        = rx,
+                    .gaps      = gaps,
+                    .first     = firstseq,
+                    .answered  = answered,
+                    .dropped   = dropped,
+                    .open      = q_count,
+                    .wait_sum  = wait_sum,
+                    .wait_max  = wait_max,
+                    .queue_max = queue_max,
+                    .stray     = stray,
+                    .stray_req = stray_req,
+                    .first_err = first_err,
+                    .word      = diag_word,
+                    .pc_err    = diag_pc_err,
+                    .pc_end    = node_pcs(),
+                };
+                REPORT_PUBLISH(report, report_seq, r);
+            }
+
+            slot_pos(t, WL_SLOTS, &now);
+
+            node_rearm();
+
+            cur = now.global;
+            q_head = 0; q_count = 0; last_due = t32;
+            rx = 0; gaps = 0; lastseq = 0; answered = 0; dropped = 0;
+            wait_sum = 0; wait_max = 0; queue_max = 0; stray = 0;
+            stray_req = 0; firstseq = -1; first_err = -1;
+            diag_word = 0; diag_pc_err = 0;
+
+            if (cur >= 0) {
+                uint8_t dims[4];
+                const uint k = wl_response_dims(
+                    wl_strategy(now.slot), NODE_ADDRESS, dims);
+
+                resp_tpl = wl_template(NODE_ADDRESS, dims, k, false,
+                                       &resp_shift);
+            }
+
+            slot_window(0, now.global, &win);
+            continue;
+        }
+
+        /* 1. Fetch requests. */
+        uint32_t word;
+
+        while (node_receive(&word)) {
+            const uint32_t payload = word & ((1u << PAYLOAD_BITS) - 1u);
+
+            if (cur < 0 ||
+                (payload >> 20) != (uint32_t) NODE_ADDRESS ||
+                (payload & WL_KIND_REQ) == 0u) {
+                stray++;
+                /* Intact request, just for somebody else? */
+                if (payload & WL_KIND_REQ) {
+                    stray_req |= 1u << (payload >> 20);
+                }
+                if (first_err < 0) {
+                    first_err   = (int32_t) (t32 - win.begin32);
+                    diag_word   = word;
+                    diag_pc_err = node_pcs();
+                }
+                continue;
+            }
+
+            const uint32_t seq = payload & WL_SEQ_MASK;
+
+            if (firstseq < 0) {
+                firstseq = (int32_t) seq;
+            } else if (seq != ((lastseq + 1u) & WL_SEQ_MASK)) {
+                gaps++;
+                if (first_err < 0) {
+                    first_err = (int32_t) (t32 - win.begin32);
+                }
+            }
+            lastseq = seq;
+            rx++;
+
+            if (q_count == WL_QUEUE) {
+                dropped++;
+                continue;
+            }
+
+            /*
+             * Due after a random processing time -- but never before
+             * its predecessor. The order is thus preserved, and the
+             * sink can check strictly.
+             */
+            uint32_t due = t32 + wl_below(wl_rand(&rng),
+                                          WL_DELAY_MAX_US + 1u);
+
+            if ((int32_t) (due - last_due) < 0) {
+                due = last_due;
+            }
+            last_due = due;
+
+            const uint tail = (q_head + q_count) & (WL_QUEUE - 1u);
+
+            q_due[tail] = due;
+            q_seq[tail] = seq;
+            q_count++;
+
+            if (q_count > queue_max) {
+                queue_max = q_count;
+            }
+        }
+
+        /* 2. Inject a due response. */
+        if (q_count &&
+            (int32_t) (t32 - q_due[q_head]) >= 0 &&
+            !node_inject_full()) {
+
+            node_inject(resp_tpl |
+                        (wl_response_payload(NODE_ADDRESS,
+                                             q_seq[q_head])
+                         << resp_shift));
+
+            const uint32_t w = t32 - q_due[q_head];
+
+            wait_sum += w;
+            if (w > wait_max) {
+                wait_max = w;
+            }
+
+            answered++;
+            q_head = (q_head + 1u) & (WL_QUEUE - 1u);
+            q_count--;
+        }
+    }
+}

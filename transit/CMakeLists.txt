@@ -1,11 +1,11 @@
-# EIN Quellsatz fuer alle vierzehn Transitknoten.
+# ONE set of sources for all fourteen transit nodes.
 #
-# Die Knotenadresse steckt im Praeprozessor, alles Weitere leitet die
-# Firmware daraus ab -- Eingaenge sind die gesetzten Bits, Ausgaenge
-# die nicht gesetzten -- und patcht es zur Laufzeit ins PIO-Programm.
+# The node address lives in the preprocessor; the firmware derives
+# everything else from it -- inputs are the set bits, outputs the
+# unset ones -- and patches it into the PIO program at run time.
 
 function(add_transit_node target address product)
-    add_executable(${target} main.c knoten.c)
+    add_executable(${target} main.c node_hw.c)
 
     target_compile_definitions(${target} PRIVATE
         USBD_PRODUCT="${product}"
@@ -26,8 +26,8 @@ function(add_transit_node target address product)
     pico_add_extra_outputs(${target})
 endfunction()
 
-# Adressen 0001 .. 1110; der USB-Produktname traegt die Adresse
-# binaer, daran erkennen die Werkzeuge in tools/ jedes Board.
+# Addresses 0001 .. 1110; the USB product name carries the address
+# in binary, which is how the tools in tools/ recognise every board.
 foreach(address RANGE 1 14)
     set(node_name "")
     foreach(bit 3 2 1 0)

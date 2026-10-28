@@ -1,6 +1,6 @@
 add_executable(cube_source
     main.c
-    quelle.c
+    source_hw.c
 )
 
 target_compile_definitions(cube_source PRIVATE

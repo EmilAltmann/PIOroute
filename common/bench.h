@@ -9,84 +9,82 @@
 
 /**
  * @file bench.h
- * @brief Einzelpfad-Benchmark: Aufzaehlung der 152 Pfade und Paketbau.
+ * @brief Single-path benchmark: enumeration of the 152 paths and packet building.
  *
  * ============================================================
- * Einzelpfad-Benchmark des gerichteten 4D-Hypercubes
+ * Single-path benchmark of the directed 4D hypercube
  * ============================================================
  *
- * Gemessen wird JEDER gerichtete Pfad des Wuerfels einzeln, ohne
- * Ueberlagerung durch andere Stroeme. Ein Pfad ist ein Startknoten
- * plus eine REIHENFOLGE von Dimensionen -- denn 0001 -> 0011 ->
- * 0111 und 0001 -> 0101 -> 0111 verbinden dieselben Knoten ueber
- * verschiedene Kanten und sind deshalb verschiedene Messobjekte.
+ * EVERY directed path of the cube is measured on its own, without
+ * interference from other streams. A path is a start node plus an
+ * ORDER of dimensions -- because 0001 -> 0011 -> 0111 and
+ * 0001 -> 0101 -> 0111 connect the same nodes over different edges
+ * and are therefore different objects of measurement.
  *
- *   Startknoten  freie Dimensionen m   Pfade (geordnete Tupel)
+ *   start node   free dimensions m     paths (ordered tuples)
  *   0000         4                     4 + 12 + 24 + 24  =  64
- *   je 1 Bit     3                     3 +  6 +  6       =  15   (x4)
- *   je 2 Bit     2                     2 +  2            =   4   (x6)
- *   je 3 Bit     1                     1                 =   1   (x4)
+ *   each 1 bit   3                     3 +  6 +  6       =  15   (x4)
+ *   each 2 bits  2                     2 +  2            =   4   (x6)
+ *   each 3 bits  1                     1                 =   1   (x4)
  *   1111         0                                           0
  *                                                        ------
  *                                                          152
  *
- * Darin enthalten sind die 24 Wege Quelle -> Senke und alle
- * Knoten-zu-Knoten-Strecken. Jede der 32 Kanten kommt vor.
+ * This includes the 24 routes source -> sink and all node-to-node
+ * routes. Each of the 32 edges occurs.
  *
  * ------------------------------------------------------------
- * Was im Paket steht
+ * What the packet carries
  * ------------------------------------------------------------
  *
- *   [T0:2][T1:2][T2:2][T3:2][KENNUNG:4][ZAEHLER:20]
+ *   [T0:2][T1:2][T2:2][T3:2][MARKER:4][COUNTER:20]
  *
- * IMMER vier Tokenslots, unabhaengig von der Pfadlaenge. Dadurch
- * liegt die Nutzlast bei eingespeisten und Quellpaketen an
- * derselben Stelle, und der Empfaenger rechnet die Verschiebung
- * aus dem Pfad aus, statt sie aus einem Uebersetzungsschalter zu
- * beziehen.
+ * ALWAYS four token slots, regardless of the path length. So the
+ * payload sits at the same place in injected and source packets, and
+ * the receiver computes the shift from the path instead of taking it
+ * from a translation switch.
  *
- * KENNUNG ist die ADRESSE DES SENDERS. Damit sagt jedes Paket, wo
- * es herkam -- ein Knoten, der fremden Verkehr abgreift, faellt
- * sofort auf, statt wie bisher ueber Indizienketten gesucht werden
- * zu muessen.
+ * MARKER is the ADDRESS OF THE SENDER. So every packet says where it
+ * came from -- a node that picks up foreign traffic shows up
+ * immediately, instead of having to be hunted down through chains of
+ * circumstantial evidence as before.
  *
- * ZAEHLER beginnt in jedem Slot bei null. Der Empfaenger bekommt
- * damit drei Groessen geschenkt:
+ * COUNTER starts at zero in every slot. This gives the receiver three
+ * quantities for free:
  *
- *   empfangen   = Anzahl gezaehlter Pakete
- *   gesendet    = groesster gesehener Zaehler + 1
- *   verlust     = Differenz
+ *   received   = number of packets counted
+ *   sent       = largest counter seen + 1
+ *   loss       = difference
  *
- * Ein blosser Paketzaehler koennte Verluste nicht von einem
- * langsamen Sender unterscheiden.
+ * A plain packet counter could not tell losses from a slow sender.
  */
 
-/** Anzahl Pfade; bench_count() prueft das beim Start nach. */
+/** Number of paths; bench_count() checks it at startup. */
 #define BENCH_PATHS 152u
 
 /* ------------------------------------------------------------ */
-/* Ein Pfad                                                      */
+/* One path                                                      */
 /* ------------------------------------------------------------ */
 
 /**
- * @brief Ein gerichteter Pfad: Startknoten plus Dimensionsfolge.
+ * @brief A directed path: start node plus sequence of dimensions.
  */
 typedef struct {
-    uint8_t start;          /**< Startknoten */
-    uint8_t target;         /**< Zielknoten */
-    uint8_t hops;           /**< Anzahl Kanten, 1..4 */
-    uint8_t dim[4];         /**< Dimensionsfolge */
+    uint8_t start;          /**< start node */
+    uint8_t target;         /**< target node */
+    uint8_t hops;           /**< number of edges, 1..4 */
+    uint8_t dim[4];         /**< sequence of dimensions */
     uint8_t node[5];        /**< node[0]=start ... node[hops]=target */
-    uint8_t token[4];       /**< Routing-Token, Slot 0..3 */
-    uint8_t tokens_used;    /**< wie viele Slots belegt sind */
+    uint8_t token[4];       /**< routing tokens, slot 0..3 */
+    uint8_t tokens_used;    /**< how many slots are occupied */
 } bench_path_t;
 
 /**
- * @brief Freie Dimensionen einer Adresse, aufsteigend.
+ * @brief Free dimensions of an address, ascending.
  *
- * @param addr Adresse.
- * @param pool Ziel, Platz fuer ::CUBE_DIMENSIONS Eintraege.
- * @return Anzahl der freien Dimensionen (Bits, die 0 sind).
+ * @param addr Address.
+ * @param pool Destination, room for ::CUBE_DIMENSIONS entries.
+ * @return Number of free dimensions (bits that are 0).
  */
 static inline uint bench_free_dims(uint addr, uint8_t *pool)
 {
@@ -102,10 +100,10 @@ static inline uint bench_free_dims(uint addr, uint8_t *pool)
 }
 
 /**
- * @brief Anzahl geordneter k-Tupel aus m Elementen.
+ * @brief Number of ordered k-tuples from m elements.
  *
- * @param m Groesse der Auswahl.
- * @param k Laenge der Tupel.
+ * @param m Size of the selection.
+ * @param k Length of the tuples.
  * @return m * (m-1) * ... * (m-k+1).
  */
 static inline uint bench_perm_count(uint m, uint k)
@@ -120,18 +118,17 @@ static inline uint bench_perm_count(uint m, uint k)
 }
 
 /**
- * @brief Das rang-te geordnete k-Tupel aus pool[0..m-1].
+ * @brief The rank-th ordered k-tuple from pool[0..m-1].
  *
- * Gemischtes Stellenwertsystem: die erste Stelle waehlt aus m
- * Elementen, die zweite aus den verbliebenen m-1 und so fort.
- * Gewaehltes wird aus der Arbeitsliste entfernt, damit keine
- * Dimension zweimal vorkommt.
+ * Mixed radix: the first digit picks from m elements, the second from
+ * the remaining m-1 and so on. Whatever is picked is removed from the
+ * work list so that no dimension occurs twice.
  *
- * @param m    Groesse der Auswahl.
- * @param k    Laenge des Tupels.
- * @param rank Rang 0 .. bench_perm_count(m, k) - 1.
- * @param pool Auswahl.
- * @param out  Ziel, k Eintraege.
+ * @param m    Size of the selection.
+ * @param k    Length of the tuple.
+ * @param rank Rank 0 .. bench_perm_count(m, k) - 1.
+ * @param pool Selection.
+ * @param out  Destination, k entries.
  */
 static inline void bench_tuple(
     uint m, uint k, uint rank, const uint8_t *pool, uint8_t *out
@@ -158,15 +155,15 @@ static inline void bench_tuple(
 }
 
 /**
- * @brief Pfad Nummer index.
+ * @brief Path number index.
  *
- * Reihenfolge: Startknoten aufsteigend, darin Pfadlaenge aufsteigend,
- * darin die Tupel in Rangfolge. Die Auswertung (tools/bench_auswertung.py)
- * bildet dieselbe Aufzaehlung unabhaengig nach.
+ * Order: start node ascending, within it path length ascending, within
+ * that the tuples by rank. The analysis (tools/analyze_bench.py)
+ * rebuilds the same enumeration independently.
  *
- * @param index Slot im Durchlauf, 0 .. ::BENCH_PATHS - 1.
- * @param p     Ziel.
- * @return false, wenn index ausserhalb liegt.
+ * @param index Slot in the pass, 0 .. ::BENCH_PATHS - 1.
+ * @param p     Destination.
+ * @return false if index is out of range.
  */
 static inline bool bench_path_at(uint index, bench_path_t *p)
 {
@@ -188,8 +185,9 @@ static inline bool bench_path_at(uint index, bench_path_t *p)
             bench_tuple(m, k, index, pool, p->dim);
 
             /*
-             * Knotenfolge und Token in einem Durchgang. Token sind
-             * knotenrelativ, haengen also am Knoten VOR der Kante.
+             * Node sequence and tokens in one go. Tokens are
+             * node-relative, so they depend on the node IN FRONT OF
+             * the edge.
              */
             uint addr = a;
             p->node[0] = (uint8_t) a;
@@ -203,9 +201,8 @@ static inline bool bench_path_at(uint index, bench_path_t *p)
             p->target = (uint8_t) addr;
 
             /*
-             * Die Senke hat keinen Router -- sie verbraucht kein
-             * Token. Jedes andere Ziel braucht eines, das auf
-             * LOCAL zeigt.
+             * The sink has no router -- it consumes no token. Every
+             * other target needs one that points to LOCAL.
              */
             if (addr == SINK_ADDRESS) {
                 p->tokens_used = (uint8_t) k;
@@ -226,9 +223,9 @@ static inline bool bench_path_at(uint index, bench_path_t *p)
 }
 
 /**
- * @brief Zaehlt alle Pfade; nur zur Selbstpruefung beim Start.
+ * @brief Counts all paths; only for the self-check at startup.
  *
- * @return Anzahl der Pfade, muss ::BENCH_PATHS ergeben.
+ * @return Number of paths, must equal ::BENCH_PATHS.
  */
 static inline uint bench_count(void)
 {
@@ -247,15 +244,15 @@ static inline uint bench_count(void)
 }
 
 /**
- * @brief Wie viele UNVERBRAUCHTE Tokenslots stehen der Nutzlast beim
- *        Empfaenger noch voran?
+ * @brief How many UNCONSUMED token slots still precede the payload at
+ *        the receiver?
  *
- * Jeder Knoten verbraucht zwei Bit und haengt hinten zwei Nullen
- * an; die Nutzlast rueckt also je Hop um einen Slot nach vorn.
- * Gebaut wird immer mit vier Slots.
+ * Every node consumes two bits and appends two zeros at the back; the
+ * payload thus moves forward by one slot per hop. Packets are always
+ * built with four slots.
  *
- * @param p Pfad.
- * @return Anzahl der Tokenslots vor der Nutzlast.
+ * @param p Path.
+ * @return Number of token slots in front of the payload.
  */
 static inline uint bench_lead_slots(const bench_path_t *p)
 {
@@ -263,10 +260,10 @@ static inline uint bench_lead_slots(const bench_path_t *p)
 }
 
 /**
- * @brief Bitposition der Nutzlast beim Empfaenger.
+ * @brief Bit position of the payload at the receiver.
  *
- * @param p Pfad.
- * @return Verschiebung in Bit.
+ * @param p Path.
+ * @return Shift in bits.
  */
 static inline uint bench_payload_shift(const bench_path_t *p)
 {
@@ -274,17 +271,17 @@ static inline uint bench_payload_shift(const bench_path_t *p)
 }
 
 /**
- * @brief Paket bauen: vier Tokenslots, dann die Nutzlast.
+ * @brief Build a packet: four token slots, then the payload.
  *
- * Gilt fuer Quelle wie Einspeiser. Die Quelle verbraucht Token 0
- * in Software und schiebt das Wort um TOKEN_BITS nach rechts; der
- * Einspeiser legt das Wort unveraendert auf den internen Link, wo
- * sein eigener Router Token 0 verbraucht. Beides fuehrt auf
- * dasselbe Bitmuster hinter dem ersten Knoten.
+ * Applies to the source as well as to the injector. The source
+ * consumes token 0 in software and shifts the word right by
+ * TOKEN_BITS; the injector puts the word unchanged on the internal
+ * link, where its own router consumes token 0. Both lead to the same
+ * bit pattern behind the first node.
  *
- * @param p       Pfad.
- * @param payload Nutzlast, ::PAYLOAD_BITS Bit (bench_payload()).
- * @return Paketwort, LSB zuerst zu senden.
+ * @param p       Path.
+ * @param payload Payload, ::PAYLOAD_BITS bits (bench_payload()).
+ * @return Packet word, to be sent LSB first.
  */
 static inline uint32_t bench_build(
     const bench_path_t *p, uint32_t payload
@@ -300,11 +297,11 @@ static inline uint32_t bench_build(
 }
 
 /**
- * @brief Nutzlast: Kennung = Senderadresse, dann der Slotzaehler.
+ * @brief Payload: marker = sender address, then the slot counter.
  *
- * @param sender Adresse des Senders.
- * @param seq    Laufende Nummer im Slot, 20 Bit.
- * @return Nutzlast mit [KENNUNG:4][ZAEHLER:20].
+ * @param sender Address of the sender.
+ * @param seq    Running number in the slot, 20 bits.
+ * @return Payload with [MARKER:4][COUNTER:20].
  */
 static inline uint32_t bench_payload(uint sender, uint32_t seq)
 {
@@ -312,14 +309,14 @@ static inline uint32_t bench_payload(uint sender, uint32_t seq)
 }
 
 /* ------------------------------------------------------------ */
-/* Ausgabe                                                       */
+/* Output                                                        */
 /* ------------------------------------------------------------ */
 
 /**
- * @brief Pfad als Text, z.B. "0000>0010>0011".
+ * @brief Path as text, e.g. "0000>0010>0011".
  *
- * @param p   Pfad.
- * @param buf Ziel, mindestens 5*(4+1) Zeichen.
+ * @param p   Path.
+ * @param buf Destination, at least 5*(4+1) characters.
  */
 static inline void bench_path_str(const bench_path_t *p, char *buf)
 {

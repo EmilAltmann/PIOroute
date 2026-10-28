@@ -3,21 +3,20 @@
 
 /**
  * @file link_config.h
- * @brief Gemeinsamer PIO-Taktteiler aller Firmwares.
+ * @brief Common PIO clock divider of all firmwares.
  *
- * Gemeinsame Taktkonfiguration fuer alle Firmwares.
+ * Common clock configuration for all firmwares.
  *
- * Alle Boards MUESSEN denselben Wert verwenden. Der Handshake ist
- * zwar vollstaendig verriegelt (4-Phasen) und damit prinzipiell
- * taktunabhaengig, aber die STROBE-Pulse sind mit einer festen
- * Zyklenzahl kodiert (nop side 3 [3] = 4 Zyklen). Laeuft die
- * Gegenseite langsamer, faellt ein solcher Puls unter deren
- * Abtastschwelle und ein Bit geht verloren.
+ * All boards MUST use the same value. The handshake is fully
+ * interlocked (4-phase) and thus in principle independent of the
+ * clock, but the STROBE pulses are encoded with a fixed cycle count
+ * (nop side 3 [3] = 4 cycles). If the other side runs slower, such a
+ * pulse falls below its sampling threshold and a bit is lost.
  *
- * Umrechnung (Systemtakt 125 MHz):
+ * Conversion (system clock 125 MHz):
  *
- *   clkdiv    Zyklus      STROBE-Breite   erwartete Rate
- *   ------    --------    -------------   --------------
+ *   clkdiv    cycle       STROBE width    expected rate
+ *   ------    --------    ------------    -------------
  *   250       2    us     8    us         ~900   pkt/s
  *    25       200  ns     800  ns         ~9000  pkt/s
  *    10       80   ns     320  ns         ~22000 pkt/s
@@ -25,20 +24,21 @@
  *     2       16   ns     64   ns         ~110000 pkt/s
  *     1       8    ns     32   ns         ~220000 pkt/s
  *
- * Die untere Grenze ergibt sich nicht aus der PIO, sondern aus der
- * Laufzeit ueber die Steckbruecken: Pad-Verzoegerung und der
- * zweistufige Eingangs-Synchronizer (2 Zyklen) kosten zusammen
- * bereits mehrere Zehn-Nanosekunden. Wird der STROBE-Puls kuerzer
- * als diese Summe, treten wieder verlorene Bits als 'timeouts' auf.
+ * The lower limit is not set by the PIO but by the propagation over
+ * the jumper wires: pad delay and the two-stage input synchronizer
+ * (2 cycles) together already cost several tens of nanoseconds. If
+ * the STROBE pulse gets shorter than that sum, lost bits show up
+ * again as 'timeouts'.
  *
- * Die Raten der Tabelle stammen aus der fruehen Zwei-Board-Vorstufe
- * (ein Link, kein Router). Im Wuerfel begrenzt bei clkdiv 1 die
- * Eingangsstufe eines Transitknotens auf rund 75 000 Pakete/s, weil
- * sie Empfang und Weitergabe nacheinander erledigt (DOKUMENTATION.md).
+ * The rates in the table come from the early two-board prototype
+ * (one link, no router). In the cube at clkdiv 1 the input stage of
+ * a transit node limits to around 75 000 packets/s, because it
+ * handles reception and forwarding one after the other
+ * (DOCUMENTATION.md).
  *
- * Wer den Wert aendert, muss alle 16 Boards neu flashen und sollte
- * danach den Einzelpfad-Benchmark und einen Langzeitlauf fahren.
+ * Whoever changes the value has to reflash all 16 boards and should
+ * then run the single-path benchmark and a long run.
  */
-#define LINK_CLKDIV 1.0f              /**< Taktteiler aller PIO-State-Machines */
+#define LINK_CLKDIV 1.0f              /**< Clock divider of all PIO state machines */
 
 #endif /* LINK_CONFIG_H */

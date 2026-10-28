@@ -3,84 +3,84 @@
 
 /**
  * @file packet.h
- * @brief Paketgeometrie, Routing-Token und Pinbelegung der Links.
+ * @brief Packet geometry, routing tokens and link pin assignment.
  *
- * Paketgeometrie des gerichteten 4D-Hypercubes.
+ * Packet geometry of the directed 4D hypercube.
  *
- * JEDER Link fuehrt genau 32 Bit -- unabhaengig von der Hop-Tiefe.
- * Das ist keine Bequemlichkeit, sondern eine harte Anforderung der
- * Eingangsstufe: Sie puffert ein ganzes Paket im ISR und schiebt es
- * anschliessend wieder heraus. Das geht nur ausrichtungsfrei auf,
- * wenn genau 32 Bit hineingehen -- bei kuerzeren Paketen landet die
- * Fuellung vorn statt hinten, und der naechste Knoten laese Nullen
- * als Routing-Token.
+ * EVERY link carries exactly 32 bits -- regardless of hop depth.
+ * This is not a convenience but a hard requirement of the input
+ * stage: it buffers a whole packet in the ISR and then shifts it
+ * back out. That only works without alignment trouble if exactly
+ * 32 bits go in -- with shorter packets the padding ends up at the
+ * front instead of the back, and the next node would read zeros as
+ * its routing token.
  *
  *   [T:2][REST:30]
  *
- * Jeder Knoten verbraucht sein 2-Bit-Token und fuellt hinten zwei
- * Nullen nach, sodass wieder 32 Bit hinausgehen. Nach vier Hops
- * sind alle acht Routenbits aufgebraucht:
+ * Every node consumes its 2-bit token and appends two zeros at the
+ * back, so 32 bits go out again. After four hops all eight route
+ * bits are used up:
  *
  *   [T0:2][T1:2][T2:2][T3:2][PAYLOAD:24]
  *
  * ------------------------------------------------------------
- * Warum das Token knotenrelativ ist
+ * Why the token is node-relative
  * ------------------------------------------------------------
  *
- * Zwei Bit reichen nicht fuer vier Dimensionen PLUS lokale
- * Zustellung. Sie reichen aber fuer die Ziele, die ein einzelner
- * Knoten tatsaechlich hat: Ein Transitknoten mit k Eingaengen hat
- * 4-k Ausgaenge, also hoechstens drei, plus LOCAL -- macht vier.
+ * Two bits are not enough for four dimensions PLUS local delivery.
+ * They are enough for the targets a single node actually has: a
+ * transit node with k inputs has 4-k outputs, so at most three,
+ * plus LOCAL -- that makes four.
  *
- * Das Token indiziert deshalb die Zielliste DIESES Knotens:
- * aufsteigend die Dimensionen, in denen sein Adressbit 0 ist,
- * danach LOCAL.
+ * The token therefore indexes the target list of THIS node: the
+ * dimensions in which its address bit is 0, in ascending order,
+ * followed by LOCAL.
  *
- *   Knoten 0001 (Ausgaenge D1,D2,D3):  0=D1 1=D2 2=D3 3=LOCAL
- *   Knoten 0011 (Ausgaenge D2,D3):     0=D2 1=D3 2=LOCAL
- *   Knoten 0111 (Ausgang D3):          0=D3 1=LOCAL
- *   Knoten 0000 (Quelle, alle vier):   0=D0 1=D1 2=D2 3=D3
+ *   Node 0001 (outputs D1,D2,D3):  0=D1 1=D2 2=D3 3=LOCAL
+ *   Node 0011 (outputs D2,D3):     0=D2 1=D3 2=LOCAL
+ *   Node 0111 (output D3):         0=D3 1=LOCAL
+ *   Node 0000 (source, all four):  0=D0 1=D1 2=D2 3=D3
  *
- * Die Quelle kennt die Topologie und baut die Route entsprechend.
- * Der Preis ist, dass die Routenerzeugung die Knotenadressen
- * entlang des Pfades kennen muss -- das tut sie ohnehin.
+ * The source knows the topology and builds the route accordingly.
+ * The price is that route generation has to know the node
+ * addresses along the path -- which it does anyway.
  *
- * Der Gewinn: die Sprungtabelle im Router schrumpft von acht auf
- * vier Eintraege. Ohne diese vier Instruktionen passt der Knoten
- * mit drei Ausgaengen nicht in einen PIO-Block.
+ * The gain: the jump table in the router shrinks from eight to four
+ * entries. Without these four instructions the node with three
+ * outputs does not fit into one PIO block.
  */
 
-#define SOURCE_ADDRESS      0x0u      /**< Adresse der Quelle */
-#define SINK_ADDRESS        0xFu      /**< Adresse der Senke */
+#define SOURCE_ADDRESS      0x0u      /**< Address of the source */
+#define SINK_ADDRESS        0xFu      /**< Address of the sink */
 
-#define PACKET_TOTAL_BITS   32        /**< Bit je Paket auf jedem Link */
-#define TOKEN_BITS          2         /**< Bit je Routing-Token */
-#define CUBE_DIMENSIONS     4         /**< Dimensionen des Wuerfels */
+#define PACKET_TOTAL_BITS   32        /**< Bits per packet on every link */
+#define TOKEN_BITS          2         /**< Bits per routing token */
+#define CUBE_DIMENSIONS     4         /**< Dimensions of the cube */
 
-/** Alle Links fuehren die volle Paketlaenge. */
+/** All links carry the full packet length. */
 #define LINK_BITS           PACKET_TOTAL_BITS
 
-/** Was nach allen vier Hops uebrig bleibt. */
+/** What is left after all four hops. */
 #define PAYLOAD_BITS \
     (PACKET_TOTAL_BITS - TOKEN_BITS * CUBE_DIMENSIONS)
 
 /**
- * Was die Eingangsstufe auf den internen Link gibt: das Paket plus
- * die Fuellbits, die der Router hinten wieder anhaengt.
+ * What the input stage puts on the internal link: the packet plus
+ * the padding bits the router appends at the back again.
  */
 #define RELAY_BITS (LINK_BITS + TOKEN_BITS)
 
 /**
- * @brief Dreht die beiden Bits eines Routing-Tokens.
+ * @brief Swaps the two bits of a routing token.
  *
- * Das Token laeuft MSB-first ueber die Leitung, weil der Empfaenger
- * per Shift-left aufbaut und es so in den unteren Bits landet --
- * dort, wo OUT PC es direkt als Sprungtabellenindex nimmt. Alles
- * andere laeuft LSB-first, deshalb muss das Token beim Erzeugen
- * gedreht werden.
+ * The token travels MSB-first over the wire, because the receiver
+ * builds it up by shifting left and so it lands in the low bits --
+ * where OUT PC takes it directly as the jump table index. Everything
+ * else travels LSB-first, so the token has to be reversed when it is
+ * generated.
  *
- * @param token Token-Index 0..3.
- * @return Das Token mit vertauschten Bits, so wie es ins Paketwort gehoert.
+ * @param token Token index 0..3.
+ * @return The token with its bits swapped, as it belongs in the packet word.
  */
 static inline uint32_t reverse_token(uint32_t token)
 {
@@ -90,21 +90,21 @@ static inline uint32_t reverse_token(uint32_t token)
 }
 
 /**
- * Zielliste eines Knotens: Index -> Dimension, oder LOCAL_TARGET.
- * Ergibt sich allein aus der Adresse.
+ * Target list of a node: index -> dimension, or LOCAL_TARGET.
+ * Follows from the address alone.
  */
 #define LOCAL_TARGET 0xFFu
 
 /**
- * @brief Ziel eines Tokens an einem Knoten.
+ * @brief Target of a token at a node.
  *
- * Die Zielliste ergibt sich allein aus der Adresse: aufsteigend die
- * Dimensionen, in denen das Adressbit 0 ist, danach LOCAL.
+ * The target list follows from the address alone: the dimensions in
+ * which the address bit is 0, in ascending order, followed by LOCAL.
  *
- * @param address Adresse des Knotens.
- * @param token   Token-Index 0..3.
- * @return Dimension des Ausgangs, oder ::LOCAL_TARGET fuer lokale
- *         Zustellung (der erste Index hinter den Ausgaengen).
+ * @param address Address of the node.
+ * @param token   Token index 0..3.
+ * @return Dimension of the output, or ::LOCAL_TARGET for local
+ *         delivery (the first index past the outputs).
  */
 static inline uint target_dimension(uint address, uint token)
 {
@@ -119,19 +119,19 @@ static inline uint target_dimension(uint address, uint token)
         }
     }
 
-    return LOCAL_TARGET;    /* erster Index hinter den Ausgaengen */
+    return LOCAL_TARGET;    /* first index past the outputs */
 }
 
 /**
- * @brief Welcher Token-Index fuehrt von einem Knoten in eine Dimension?
+ * @brief Which token index leads from a node into a dimension?
  *
- * Ausgaenge sind die noch nicht gesetzten Bits, aufsteigend
- * gezaehlt -- dieselbe Regel wie in der Sprungtabelle des Routers.
+ * Outputs are the bits not yet set, counted in ascending order --
+ * the same rule as in the router's jump table.
  *
- * @param addr Adresse des Knotens vor der Kante.
- * @param dim  Dimension der Kante; das Adressbit muss 0 sein.
- * @return Token-Index 0..2, oder ::CUBE_DIMENSIONS, wenn dim kein
- *         Ausgang dieses Knotens ist.
+ * @param addr Address of the node in front of the edge.
+ * @param dim  Dimension of the edge; the address bit must be 0.
+ * @return Token index 0..2, or ::CUBE_DIMENSIONS if dim is not an
+ *         output of this node.
  */
 static inline uint token_for(uint addr, uint dim)
 {
@@ -147,14 +147,14 @@ static inline uint token_for(uint addr, uint dim)
         index++;
     }
 
-    return CUBE_DIMENSIONS;     /* unerreichbar */
+    return CUBE_DIMENSIONS;     /* unreachable */
 }
 
 /**
- * @brief Token, das an einem Knoten zur lokalen Zustellung fuehrt.
+ * @brief Token that leads to local delivery at a node.
  *
- * @param address Adresse des Knotens.
- * @return Anzahl seiner Ausgaenge -- LOCAL folgt direkt dahinter.
+ * @param address Address of the node.
+ * @return Number of its outputs -- LOCAL follows directly after them.
  */
 static inline uint local_token(uint address)
 {
@@ -170,16 +170,16 @@ static inline uint local_token(uint address)
 }
 
 /**
- * @brief Bitumkehr eines 32-Bit-Worts in konstanter Zeit.
+ * @brief Bit reversal of a 32-bit word in constant time.
  *
- * Der Router baut seinen ISR per Shift-LEFT auf, das erste
- * empfangene Bit liegt also oben. Die Schleifenvariante kostet
- * rund 130 Takte -- bei 55000 Paketen je Sekunde ist der
- * Empfaenger damit spuerbar mit Rechnen statt mit Empfangen
- * beschaeftigt, und genau das wuerde die Messung verfaelschen.
+ * The router builds its ISR by shifting LEFT, so the first bit
+ * received ends up on top. The loop variant costs around 130
+ * cycles -- at 55000 packets per second the receiver would then be
+ * noticeably busy computing instead of receiving, and that is
+ * exactly what would distort the measurement.
  *
- * @param v Wort.
- * @return v mit umgekehrter Bitreihenfolge.
+ * @param v Word.
+ * @return v with its bit order reversed.
  */
 static inline uint32_t reverse32(uint32_t v)
 {
@@ -192,10 +192,10 @@ static inline uint32_t reverse32(uint32_t v)
 }
 
 /**
- * @brief Adresse als vier Ziffern, z.B. "0110".
+ * @brief Address as four digits, e.g. "0110".
  *
- * @param addr Adresse 0..15.
- * @param buf  Ziel, mindestens 5 Zeichen.
+ * @param addr Address 0..15.
+ * @param buf  Destination, at least 5 characters.
  */
 static inline void addr_str(uint addr, char *buf)
 {
@@ -206,32 +206,31 @@ static inline void addr_str(uint addr, char *buf)
 }
 
 /*
- * Pinbelegung eines Links. Jede gerichtete Verbindung belegt vier
- * aufeinanderfolgende GPIOs; Dimension d liegt bei
- * LINK_PIN_BASE + 4 * d.
+ * Pin assignment of a link. Every directed connection occupies four
+ * consecutive GPIOs; dimension d sits at LINK_PIN_BASE + 4 * d.
  *
- *   +0  DATA     vom Sender
- *   +1  STROBE   vom Sender
- *   +2  SELECT   vom Sender, rahmt das Paket
- *   +3  READY    vom Empfaenger
+ *   +0  DATA     from the sender
+ *   +1  STROBE   from the sender
+ *   +2  SELECT   from the sender, frames the packet
+ *   +3  READY    from the receiver
  *
- * Auf der Empfangsseite werden alle vier Pins benutzt. Auf der
- * Sendeseite eines Transitknotens teilen sich die Ausgaenge DATA
- * und STROBE (sonst passte die Bitschleife nicht in den Router);
- * dort sind nur SELECT und READY dimensionsspezifisch.
+ * On the receiving side all four pins are used. On the sending side
+ * of a transit node the outputs share DATA and STROBE (otherwise the
+ * bit loop would not fit into the router); there only SELECT and
+ * READY are dimension specific.
  */
-#define LINK_PIN_BASE   2             /**< GPIO des ersten Pins von Dimension 0 */
-#define LINK_PIN_STRIDE 4             /**< Pins je Link */
+#define LINK_PIN_BASE   2             /**< GPIO of the first pin of dimension 0 */
+#define LINK_PIN_STRIDE 4             /**< Pins per link */
 
 /**
- * @brief GPIO-Nummern eines Links in Dimension d.
+ * @brief GPIO numbers of a link in dimension d.
  *
- * LINK_DATA, LINK_STROBE, LINK_SELECT und LINK_READY liefern die vier
- * aufeinanderfolgenden Pins des kanonischen Blocks (siehe oben).
+ * LINK_DATA, LINK_STROBE, LINK_SELECT and LINK_READY give the four
+ * consecutive pins of the canonical block (see above).
  */
 #define LINK_DATA(d)   (LINK_PIN_BASE + LINK_PIN_STRIDE * (d))
-#define LINK_STROBE(d) (LINK_DATA(d) + 1)  /**< STROBE-Pin des Links in Dimension d */
-#define LINK_SELECT(d) (LINK_DATA(d) + 2)  /**< SELECT-Pin des Links in Dimension d */
-#define LINK_READY(d)  (LINK_DATA(d) + 3)  /**< READY-Pin des Links in Dimension d */
+#define LINK_STROBE(d) (LINK_DATA(d) + 1)  /**< STROBE pin of the link in dimension d */
+#define LINK_SELECT(d) (LINK_DATA(d) + 2)  /**< SELECT pin of the link in dimension d */
+#define LINK_READY(d)  (LINK_DATA(d) + 3)  /**< READY pin of the link in dimension d */
 
 #endif /* PACKET_H */

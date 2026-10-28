@@ -1,36 +1,36 @@
-# Doxygen-Konfiguration fuer die Firmware.
+# Doxygen configuration for the firmware.
 #
-#   doxygen            -> build/doku/html/index.html
+#   doxygen            -> build/docs/html/index.html
 #
-# Nur die Abweichungen vom Standard; alles andere wie in
-# "doxygen -g". Die Python-Werkzeuge dokumentiert pydoc
+# Only the deviations from the defaults; everything else as in
+# "doxygen -g". The Python tools are documented by pydoc
 # (python3 -m pydoc tools/firmware.py).
 
-PROJECT_NAME           = "PIO-Wuerfel"
-PROJECT_BRIEF          = "Gerichteter 4D-Hyperwuerfel aus 16 RP2040, Vermittlung in PIO"
-OUTPUT_DIRECTORY       = build/doku
-OUTPUT_LANGUAGE        = German
+PROJECT_NAME           = "PIO cube"
+PROJECT_BRIEF          = "Directed 4D hypercube of 16 RP2040, routing in PIO"
+OUTPUT_DIRECTORY       = build/docs
+OUTPUT_LANGUAGE        = English
 
-# DOKUMENTATION.md bleibt draussen: Ihr Inhaltsverzeichnis nutzt
-# Sprungmarken in GitHub-Schreibweise, die Doxygen 1.9 nicht kennt.
+# DOCUMENTATION.md stays out: its table of contents uses anchors in
+# GitHub notation, which Doxygen 1.9 does not know.
 INPUT                  = README.md common source transit sink
 FILE_PATTERNS          = *.c *.h *.md
 RECURSIVE              = NO
 USE_MDFILE_AS_MAINPAGE = README.md
 
-# main.c und modus_*.c gibt es in jeder Firmware; die @file-Bloecke
-# nennen deshalb den Pfad (z.B. "@file source/main.c").
+# main.c and mode_*.c exist in every firmware; the @file blocks
+# therefore name the path (e.g. "@file source/main.c").
 FULL_PATH_NAMES        = YES
 STRIP_FROM_PATH        = .
 
-# static-Funktionen sind dokumentiert und sollen erscheinen.
+# static functions are documented and should appear.
 EXTRACT_STATIC         = YES
 EXTRACT_ALL            = NO
 WARN_IF_UNDOCUMENTED   = YES
 WARN_NO_PARAMDOC       = YES
 
-# Die Header sind fuer den Pico gedacht; ohne SDK-Pfade nicht
-# vollstaendig aufloesbar -- das stoert die Dokumentation nicht.
+# The headers are meant for the Pico; without the SDK paths they
+# cannot be resolved completely -- that does not hurt the docs.
 ENABLE_PREPROCESSING   = YES
 MACRO_EXPANSION        = NO
 

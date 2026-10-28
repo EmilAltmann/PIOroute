@@ -2,134 +2,131 @@
 .side_set 1 opt
 
 ; ============================================================
-; Eingangsstufe eines Transitknotens, laeuft in PIO0 --
-; EIN Programm fuer alle Eingaenge.
+; Input stage of a transit node, runs in PIO0 --
+; ONE program for all inputs.
 ;
-; Alles Linkspezifische kommt aus der Pin-BASIS der jeweiligen SM:
+; Everything link specific comes from the pin BASE of the
+; respective SM:
 ;
-;   IN-Basis + 0   eigenes DATA     Eingang
-;   IN-Basis + 1   eigenes STROBE   Eingang
-;   jmp_pin        eigenes SELECT   Eingang
-;   Side-Set  0    eigenes READY    Ausgang
+;   IN base + 0    own DATA         input
+;   IN base + 1    own STROBE       input
+;   jmp_pin        own SELECT       input
+;   side-set  0    own READY        output
 ;
-;   OUT-Basis      INT_DATA    gemeinsam
-;   SET-Basis      INT_STROBE  gemeinsam
-;   INT_READY_GPIO INT_READY   gemeinsam, vom Router
-;
-; ------------------------------------------------------------
-; Erst den Token, dann pruefen -- nicht umgekehrt
-; ------------------------------------------------------------
-;
-; Frueher wurde erst ein ganzes Paket gepuffert und DANACH der
-; Token geholt. Das hatte einen toedlichen Nebeneffekt: Eine Stufe
-; ohne Verkehr stand am SELECT-Wait und nahm ihren Token gar nicht
-; entgegen. Er blieb auf ihrem Ring-Platz liegen, und die anderen
-; Eingaenge verhungerten. Solange jeder Eingang staendig Verkehr
-; hatte, fiel das nie auf -- in einem echten Wuerfel sind stille
-; Eingaenge aber die Regel.
-;
-; Jetzt haelt jede Stufe den Token nur so lange, wie sie ihn
-; braucht: annehmen, mit JMP PIN pruefen ob SELECT anliegt, und
-; sofort weiterreichen, wenn nichts zu tun ist.
-;
-; Der Preis ist Parallelitaet: Waehrend eine Stufe empfaengt, haelt
-; sie den Token, die anderen koennen also nicht gleichzeitig
-; empfangen. Das kostet Durchsatz, ist aber die Voraussetzung
-; dafuer, dass ein Knoten mit ruhigen Eingaengen ueberhaupt
-; funktioniert.
+;   OUT base       INT_DATA    shared
+;   SET base       INT_STROBE  shared
+;   INT_READY_GPIO INT_READY   shared, from the router
 ;
 ; ------------------------------------------------------------
-; Was READY bedeutet -- und was es frueher faelschlich bedeutete
+; Token first, then check -- not the other way round
 ; ------------------------------------------------------------
 ;
-; Der Sender prueft READY EINMAL vor dem Paket und schiebt danach
-; alle Bits mit festem Strobe hinaus, ohne pro Bit zu quittieren.
-; READY muss deshalb eine Zusage sein: "ich stehe in der
-; Empfangsschleife und verliere kein Bit".
+; Earlier, a whole packet was buffered first and only THEN the
+; token was fetched. That had a deadly side effect: a stage without
+; traffic sat at the SELECT wait and never accepted its token. It
+; stayed in its place on the ring, and the other inputs starved. As
+; long as every input had constant traffic, this never showed -- but
+; in a real cube quiet inputs are the rule.
 ;
-; Frueher lag READY schon oben, waehrend die Stufe auf ihren Token
-; wartete. Das war eine Luege. Solange der Token in wenigen Zyklen
-; herumkam, fiel sie nie auf -- die Stufe war praktisch immer sofort
-; am Empfangen. Sobald aber ein Einspeiser im Ring sitzt, haelt der
-; den Token fuer ein ganzes Paket. Die Stufe stand dann mehrere
-; hundert Zyklen mit READY oben da und nahm nichts an, waehrend der
-; Vorgaenger ins Leere sendete. Die Rahmung war ab da dauerhaft hin,
-; denn der Empfang zaehlt stur 32 Bit ab und faengt sich nie wieder.
+; Now every stage holds the token only as long as it needs it:
+; accept it, check with JMP PIN whether SELECT is asserted, and pass
+; it on immediately if there is nothing to do.
 ;
-; Jetzt geht READY erst bei have_packet hoch, also nachdem SELECT
-; gesehen und der Empfang beschlossen ist. Ein Sender kann damit
-; nicht mehr auf einen Zustand hereinfallen, der nur "beschaeftigt"
-; heisst.
+; The price is parallelism: while one stage receives, it holds the
+; token, so the others cannot receive at the same time. That costs
+; throughput, but it is the precondition for a node with quiet
+; inputs to work at all.
 ;
-; Die Pegelpruefung mit JMP PIN genuegt weiterhin: Ein Sender haelt
-; SELECT oben, bis er senden darf, und eine neue SELECT-Flanke kann
-; nicht entstehen, waehrend diese Stufe mitten im Paket steckt --
-; denn es ist derselbe Sender, und der ist gerade beschaeftigt.
+; ------------------------------------------------------------
+; What READY means -- and what it wrongly meant before
+; ------------------------------------------------------------
 ;
-; Belegt 24 von 32 Instruktionen in PIO0.
+; The sender checks READY ONCE before the packet and then shifts out
+; all bits with a fixed strobe, without per-bit acknowledgement.
+; READY must therefore be a promise: "I am in the receive loop and
+; will not lose a bit".
+;
+; Earlier, READY was already high while the stage waited for its
+; token. That was a lie. As long as the token came round within a
+; few cycles it never showed -- the stage was practically always
+; receiving right away. But as soon as an injector sits in the ring,
+; it holds the token for a whole packet. The stage then stood there
+; for several hundred cycles with READY high and accepted nothing,
+; while the predecessor sent into the void. From then on the framing
+; was permanently broken, because reception stubbornly counts off
+; 32 bits and never recovers.
+;
+; Now READY only goes high at have_packet, i.e. after SELECT was
+; seen and reception is decided. A sender can thus no longer fall
+; for a state that only means "busy".
+;
+; The level check with JMP PIN is still enough: a sender holds
+; SELECT high until it may send, and a new SELECT edge cannot arise
+; while this stage is in the middle of a packet -- because it is the
+; same sender, and that one is busy.
+;
+; Uses 24 of 32 instructions in PIO0.
 ; ============================================================
 
 .define PUBLIC INT_READY_GPIO 26
 
 .wrap_target
 token_wait:
-    ; READY UNTEN, solange wir den Token nicht haben.
+    ; READY LOW as long as we do not have the token.
     ;
-    ; Das ist der Kern: READY bedeutet "ich nehme deine Bits JETZT
-    ; an", nicht "ich bin irgendwo in meiner Warteschleife". Ein
-    ; Sender, der auf READY wartet, wartet hier korrekterweise
-    ; weiter -- er darf erst losschicken, wenn diese Stufe wirklich
-    ; in der Empfangsschleife steht.
+    ; This is the core: READY means "I accept your bits NOW", not
+    ; "I am somewhere in my wait loop". A sender waiting for READY
+    ; correctly keeps waiting here -- it may only start once this
+    ; stage really sits in the receive loop.
     wait 1 irq 0 rel      side 0
 
-    ; Token in der Hand. SELECT pruefen -- READY bleibt dabei UNTEN,
-    ; denn noch ist nichts entschieden. Ein kurzer READY-Puls hier
-    ; waere fatal: Der Sender koennte ihn als Empfangsbereitschaft
-    ; lesen, waehrend wir den Token schon weitergereicht haben.
+    ; Token in hand. Check SELECT -- READY stays LOW, because nothing
+    ; has been decided yet. A short READY pulse here would be fatal:
+    ; the sender could read it as readiness while we have already
+    ; passed the token on.
     jmp pin have_packet   side 0
 
-    ; Nichts zu tun -- Token sofort weiterreichen, sonst verhungern
-    ; die anderen Eingaenge.
+    ; Nothing to do -- pass the token on immediately, otherwise the
+    ; other inputs starve.
     irq set 1 rel         side 0
     jmp token_wait        side 0
 
 have_packet:
-    ; Ab hier sind wir festgelegt: READY geht hoch und bleibt es
-    ; ueber das ganze Paket. Erst dieses Signal gibt dem Sender
-    ; frei.
+    ; From here on we are committed: READY goes high and stays high
+    ; for the whole packet. Only this signal releases the sender.
     set x, 31             side 1
 
 rx_bit:
-    ; READY oben und auf das Strobe des Vorgaengers warten.
+    ; READY high and wait for the predecessor's strobe.
     wait 1 pin 1          side 1
 
-    ; Bit uebernehmen und READY zugleich zuruecknehmen -- die
-    ; Quittung, auf die der Sender wartet.
+    ; Take the bit and drop READY at the same time -- the
+    ; acknowledgement the sender waits for.
     in pins, 1            side 0
     wait 0 pin 1          side 0
 
     jmp x-- rx_bit        side 0
 
 ; ------------------------------------------------------------
-; Paket vollstaendig im ISR. Die Empfangsschleife hat nirgends
-; blockiert -- deshalb braucht der Ausgang des Vorgaengers keine
-; Flusskontrolle pro Bit.
+; Packet completely in the ISR. The receive loop never blocked --
+; that is why the predecessor's output needs no per-bit flow
+; control.
 ; ------------------------------------------------------------
 
     mov osr, isr          side 0
 
 ; ------------------------------------------------------------
-; Ab hier ist der Code GEMEINSAM mit dem Einspeiser.
+; From here on the code is SHARED with the injector.
 ;
-; Er schiebt heraus, was im OSR steht -- gleichgueltig, ob es aus
-; einem Link kam oder aus der CPU-FIFO. Der Einspeiser springt
-; deshalb direkt hierher, statt dieselben zwoelf Instruktionen ein
-; zweites Mal zu belegen; im Instruktionsbudget von PIO0 waere
-; dafuer kein Platz.
+; It shifts out whatever is in the OSR -- no matter whether it came
+; from a link or from the CPU FIFO. The injector therefore jumps
+; straight here instead of occupying the same twelve instructions a
+; second time; there would be no room for that in the instruction
+; budget of PIO0.
 ; ------------------------------------------------------------
 
 public relay_prologue:
-    ; Y unterscheidet die beiden Durchlaeufe der Relay-Schleife.
+    ; Y tells the two passes of the relay loop apart.
     set y, 1              side 0
     set x, 31             side 0
 
@@ -141,8 +138,8 @@ relay_bit:
     set pins, 0                  side 0
     jmp x-- relay_bit            side 0
 
-    ; Zweiter Durchlauf: die Fuellbits, die der Router hinten
-    ; anhaengt, damit wieder 32 Bit hinausgehen.
+    ; Second pass: the padding bits the router appends at the back
+    ; so that 32 bits go out again.
     jmp !y relay_done     side 0
     set y, 0              side 0
     mov osr, null         side 0
@@ -150,6 +147,6 @@ relay_bit:
     jmp relay_bit         side 0
 
 relay_done:
-    ; Token an die naechste State-Machine weiterreichen.
+    ; Pass the token on to the next state machine.
     irq set 1 rel         side 0
 .wrap

@@ -3,39 +3,38 @@
 #include "pico/stdlib.h"
 
 #include "packet.h"
-#include "bericht.h"
-#include "quelle.h"
+#include "report.h"
+#include "source_hw.h"
 
 /**
  * @file source/main.c
- * @brief Quelle, Adresse 0000: Start und Auswahl des Testmodus.
+ * @brief Source, address 0000: startup and choice of the test mode.
  *
  *
- * Welcher Modus laeuft, legt CMake fest, indem es genau eine der
- * Dateien modus_*.c dazubindet (siehe cube_firmware() in
- * CMakeLists.txt).
+ * Which mode runs is decided by CMake, which links exactly one of the
+ * files mode_*.c (see cube_firmware() in CMakeLists.txt).
  */
 
 /**
- * @brief Einstieg der Quelle: Konsole, Hardware, dann der Testmodus.
+ * @brief Entry point of the source: console, hardware, then the test mode.
  *
- * @return Kehrt nie zurueck (modus_lauf() laeuft endlos).
+ * @return Never returns (mode_run() runs forever).
  */
 int main(void)
 {
     stdio_init_all();
 
     /*
-     * Die Quelle darf laenger auf die Konsole warten als die Knoten:
-     * Sie setzt den Wuerfel ohnehin erst danach zurueck.
+     * The source may wait longer for the console than the nodes: it
+     * only resets the cube afterwards anyway.
      */
-    konsole_warten(8000);
+    console_wait(8000);
 
     printf("\n");
-    printf("PIO cube source (Knoten 0000)\n");
-    printf("=============================\n");
-    printf("Vier Ausgaenge, kein Eingang, keine Arbitrierung.\n");
-    printf("Sendet %u Bit je Paket (Token 0 wird hier verbraucht).\n",
+    printf("PIO cube source (node 0000)\n");
+    printf("===========================\n");
+    printf("Four outputs, no input, no arbitration.\n");
+    printf("Sends %u bits per packet (token 0 is consumed here).\n",
            (unsigned) LINK_BITS);
 
     for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
@@ -44,10 +43,10 @@ int main(void)
                LINK_SELECT(d), LINK_READY(d));
     }
 
-    quelle_init();
+    source_init();
 
-    printf("Bereit. Wuerfel-Reset: 'r' auf der Konsole (RUN an GP%u).\n",
+    printf("Ready. Cube reset: 'r' on the console (RUN on GP%u).\n",
            (unsigned) PIN_CUBE_RESET);
 
-    modus_lauf();
+    mode_run();
 }

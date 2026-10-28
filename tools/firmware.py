@@ -1,54 +1,50 @@
 #!/usr/bin/env python3
-"""Firmware bauen und auf die Boards bringen -- der einzige Weg dafuer.
-Alle anderen Werkzeuge (bench, cube, bootsel, langzeit.py) rufen ihn auf.
+"""Build firmware and put it on the boards -- the only way to do so.
+All other tools (bench, cube, bootsel, longrun.py) call it.
 
-    firmware.py bauen      [--workload | --nodetest ADR|alle]
-                           [--ziele MASKE] [--route R] [--rot N]
-    firmware.py flashen    [--uf2 DATEI] [--ser SER] [--erzwingen]
-                           [alle | ADR ...]
-    firmware.py aufspielen [Bauoptionen] [alle | ADR ...]
+    firmware.py build   [--workload | --nodetest ADDR|all]
+                        [--targets MASK] [--route R] [--rot N]
+    firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
+                        [all | ADDR ...]
+    firmware.py deploy  [build options] [all | ADDR ...]
 
-Bauen
+Build
 -----
-Setzt bei jedem Aufruf ALLE Testmodus-Optionen ausdruecklich. CMake
-merkt sich Optionen im Cache; wer nur einen Teil setzt, baut sonst
-leicht mit Resten des vorigen Laufs.
+Sets ALL test mode options explicitly on every call. CMake remembers
+options in its cache; whoever sets only some of them easily builds with
+leftovers of the previous run.
 
-Flashen
--------
-picotool schreibt NIE in den Flash. Ein abgebrochenes "picotool load"
-hat frueher halbe Images hinterlassen, mit denen Boards nicht mehr bis
-zum USB kamen. Je Board:
+Flash
+-----
+picotool NEVER writes to the flash. An aborted "picotool load" used to
+leave half images behind, with which boards no longer got as far as
+USB. Per board:
 
-  1. Board identifizieren: ueber die Flash-Seriennummer
-     (tools/boards.map), solange Firmware laeuft. Der USB-Produktname
-     muss zur Adresse passen, sonst wird abgebrochen (--erzwingen
-     hebt das auf).
-  2. In den BOOTSEL-Modus schicken: die USB-Konsole des Boards kurz
-     auf 1200 Baud stellen -- das Pico SDK startet daraufhin den
-     Boot-ROM. Das trifft genau dieses Board, weil es ueber seinen
-     eigenen Anschluss geht; picotool ("reboot -u -f") nur, wenn das
-     nicht wirkt. Steht das Board schon im BOOTSEL-Modus, entfaellt
-     der Schritt.
-  3. Das BOOTSEL-Laufwerk zuordnen: ueber den USB-Port
-     (tools/ports.map), denn die Seriennummer des Boot-ROMs ist nicht
-     eindeutig. Ohne ports.map darf es nur ein BOOTSEL-Geraet geben.
-  4. Auf das Laufwerk warten und es einhaengen. Das Blockgeraet
-     erscheint erst rund 1 s nach dem Moduswechsel, und udisks nimmt
-     es noch etwas spaeter an -- ein sofortiger Versuch scheitert.
-  5. UF2 kopieren. Der Boot-ROM startet erst, wenn alle Bloecke da
-     sind; eine abgebrochene Kopie laesst das Board im BOOTSEL-Modus.
-  6. Warten, bis das Board mit seiner Seriennummer und dem richtigen
-     Produktnamen zurueck ist -- bzw. nach flash_nuke wieder im
-     BOOTSEL-Modus steht.
+  1. Identify the board: by its flash serial number (tools/boards.map),
+     while firmware is running. The USB product name has to match the
+     address, otherwise the run aborts (--force overrides this).
+  2. Send it into BOOTSEL mode: briefly set the board's USB console to
+     1200 baud -- the Pico SDK then starts the boot ROM. This hits
+     exactly this board, because it goes through its own port;
+     picotool ("reboot -u -f") only if that does not work. If the board
+     is already in BOOTSEL mode, this step is skipped.
+  3. Assign the BOOTSEL drive: by its USB port (tools/ports.map),
+     because the serial number of the boot ROM is not unique. Without
+     ports.map there may only be one BOOTSEL device.
+  4. Wait for the drive and mount it. The block device only appears
+     about 1 s after the mode change, and udisks accepts it a little
+     later still -- an immediate attempt fails.
+  5. Copy the UF2. The boot ROM only starts once all blocks are there;
+     an aborted copy leaves the board in BOOTSEL mode.
+  6. Wait until the board is back with its serial number and the right
+     product name -- or, after flash_nuke, in BOOTSEL mode again.
 
-Die Quelle kommt immer ZULETZT dran. Nach dem Start setzt sie den
-Wuerfel ueber die RUN-Leitung zurueck, sobald sie eine Konsole hat oder
-nach 8 s Warten darauf. Ein Knoten, der in diesem Moment im
-BOOTSEL-Modus steht, startet dabei seine alte Firmware -- frueher traf
-das regelmaessig 0010, das drei Boards nach der Quelle an der Reihe
-war. Nach der Quelle oeffnet flashen() deshalb kurz deren Konsole, damit
-der Reset sofort kommt, und wartet, bis alle Knoten wieder da sind.
+The source always comes LAST. After starting, it resets the cube over
+the RUN line as soon as it has a console, or after waiting 8 s for one.
+A node that is in BOOTSEL mode at that moment starts its old firmware
+-- this used to hit 0010 regularly, which came three boards after the
+source. After the source, flash() therefore briefly opens its console so
+that the reset comes right away, and waits until all nodes are back.
 """
 
 import argparse
@@ -62,7 +58,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cubelog import ROOT, BUILD, TOOLS, QUELLE, SENKE, ALLE, seriennummern, ports  # noqa: E402
+from cubelog import ROOT, BUILD, TOOLS, SOURCE, SINK, ALL, serials, ports  # noqa: E402
 
 HOME = Path.home()
 PICOTOOL = HOME / ".pico-sdk/picotool/2.3.0/picotool/picotool"
@@ -70,14 +66,14 @@ NUKE = TOOLS / "flash_nuke.uf2"
 
 
 # ------------------------------------------------------------
-# Bauen
+# Build
 # ------------------------------------------------------------
 
-def umgebung():
-    """Umgebung fuer CMake und Ninja aus der Pico-Erweiterung.
+def build_env():
+    """Environment for CMake and Ninja from the Pico extension.
 
     Returns:
-        Kopie von os.environ mit erweitertem PATH und PICO_SDK_PATH.
+        Copy of os.environ with extended PATH and PICO_SDK_PATH.
     """
     env = dict(os.environ)
     env["PATH"] = (f"{HOME}/.pico-sdk/cmake/v4.3.4/bin:"
@@ -86,163 +82,163 @@ def umgebung():
     return env
 
 
-def bauen(modus="bench", dut="alle", ziele="0x7FFE", route="beide", rot=0,
+def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
           log=print):
-    """Firmware bauen, alle Testmodus-Optionen ausdruecklich gesetzt.
+    """Build the firmware, all test mode options set explicitly.
 
     Args:
-        modus: 'bench', 'workload' oder 'nodetest'.
-        dut: Knotentest: Adresse des Pruefling oder 'alle'.
-        ziele: Lastbetrieb: Ziele als Bitmaske, z.B. '0x7FFE'.
-        route: Lastbetrieb: 'beide', 'e-cube' oder 'ausgeglichen'.
-        rot: Lastbetrieb: Dimensionen rotieren, 0..3.
-        log: Ausgabefunktion fuer Fortschritt und Fehler.
+        mode: 'bench', 'workload' or 'nodetest'.
+        dut: Node test: address of the DUT or 'all'.
+        targets: Workload: targets as a bit mask, e.g. '0x7FFE'.
+        route: Workload: 'both', 'e-cube' or 'balanced'.
+        rot: Workload: rotate the dimensions, 0..3.
+        log: Output function for progress and errors.
 
     Returns:
-        True, wenn Konfigurieren und Bauen gelungen sind.
+        True if configuring and building succeeded.
     """
-    optionen = [
-        f"-DCUBE_NODETEST={dut if modus == 'nodetest' else ''}",
-        f"-DCUBE_WORKLOAD={'ON' if modus == 'workload' else 'OFF'}",
-        f"-DCUBE_WL_TARGETS={ziele}",
+    options = [
+        f"-DCUBE_NODETEST={dut if mode == 'nodetest' else ''}",
+        f"-DCUBE_WORKLOAD={'ON' if mode == 'workload' else 'OFF'}",
+        f"-DCUBE_WL_TARGETS={targets}",
         f"-DCUBE_WL_ROT={rot}",
         f"-DCUBE_WL_ECUBE_ONLY={'ON' if route == 'e-cube' else 'OFF'}",
-        f"-DCUBE_WL_BALANCED_ONLY={'ON' if route == 'ausgeglichen' else 'OFF'}",
+        f"-DCUBE_WL_BALANCED_ONLY={'ON' if route == 'balanced' else 'OFF'}",
     ]
-    beschreibung = {"bench": "Einzelpfad-Benchmark",
-                    "workload": f"Lastbetrieb (Ziele {ziele}, Routing {route}, "
-                                f"Rotation {rot})",
-                    "nodetest": f"Knotentest {dut}"}[modus]
-    log(f"Baue {beschreibung} ...")
-    for befehl in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + optionen,
-                   ["cmake", "--build", str(BUILD), "-j8"]):
-        r = subprocess.run(befehl, env=umgebung(), capture_output=True, text=True)
+    description = {"bench": "single-path benchmark",
+                   "workload": f"workload (targets {targets}, routing {route}, "
+                               f"rotation {rot})",
+                   "nodetest": f"node test {dut}"}[mode]
+    log(f"Building {description} ...")
+    for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
+                ["cmake", "--build", str(BUILD), "-j8"]):
+        r = subprocess.run(cmd, env=build_env(), capture_output=True, text=True)
         if r.returncode != 0:
-            log("Bauen fehlgeschlagen:")
+            log("Build failed:")
             log("\n".join((r.stdout + r.stderr).splitlines()[-25:]))
             return False
     return True
 
 
-def uf2_fuer(adresse):
-    """Pfad des Images fuer eine Adresse im aktuellen Build.
+def uf2_for(address):
+    """Path of the image for an address in the current build.
 
     Args:
-        adresse: Adresse wie '0110'.
+        address: Address like '0110'.
 
     Returns:
-        Pfad der UF2-Datei in build/.
+        Path of the UF2 file in build/.
     """
-    if adresse == QUELLE:
+    if address == SOURCE:
         return BUILD / "source" / "cube_source.uf2"
-    if adresse == SENKE:
+    if address == SINK:
         return BUILD / "sink" / "cube_sink.uf2"
-    return BUILD / "transit" / f"cube_transit_{adresse}.uf2"
+    return BUILD / "transit" / f"cube_transit_{address}.uf2"
 
 
 # ------------------------------------------------------------
-# USB-Zustand eines Boards
+# USB state of a board
 # ------------------------------------------------------------
 
-def produktname(adresse):
-    """Teil des USB-Namens, den die Firmware einer Adresse meldet.
+def product_name(address):
+    """Part of the USB name the firmware of an address reports.
 
     Args:
-        adresse: Adresse wie '0110'.
+        address: Address like '0110'.
 
     Returns:
-        z.B. 'Cube_Transit_0110'; so steht er im Link unter
-        /dev/serial/by-id/.
+        e.g. 'Cube_Transit_0110'; this is how it appears in the link
+        under /dev/serial/by-id/.
     """
-    if adresse == QUELLE:
+    if address == SOURCE:
         return "Cube_Source_0000"
-    if adresse == SENKE:
+    if address == SINK:
         return "Cube_Sink_1111"
-    return f"Cube_Transit_{adresse}"
+    return f"Cube_Transit_{address}"
 
 
 def tty(ser):
-    """Geraetelink eines Boards mit laufender Firmware.
+    """Device link of a board with running firmware.
 
     Args:
-        ser: Flash-Seriennummer.
+        ser: Flash serial number.
 
     Returns:
-        Pfad unter /dev/serial/by-id/, oder None, wenn das Board gerade
-        nicht mit Firmware am USB haengt.
+        Path under /dev/serial/by-id/, or None if the board is not on
+        USB with firmware right now.
     """
-    treffer = glob.glob(f"/dev/serial/by-id/*_{ser}-if00")
-    return treffer[0] if treffer else None
+    hits = glob.glob(f"/dev/serial/by-id/*_{ser}-if00")
+    return hits[0] if hits else None
 
 
-def _sysfs(port, datei):
-    """Eine Datei eines USB-Geraets in sysfs lesen.
+def _sysfs(port, file):
+    """Read a file of a USB device in sysfs.
 
     Args:
-        port: USB-Port als sysfs-Pfad, z.B. '1-2.3'.
-        datei: Name der Datei, z.B. 'idProduct'.
+        port: USB port as a sysfs path, e.g. '1-2.3'.
+        file: Name of the file, e.g. 'idProduct'.
 
     Returns:
-        Inhalt ohne Leerraum, oder None, wenn es sie nicht gibt.
+        Content without whitespace, or None if it does not exist.
     """
     try:
-        return (Path("/sys/bus/usb/devices") / port / datei).read_text().strip()
+        return (Path("/sys/bus/usb/devices") / port / file).read_text().strip()
     except OSError:
         return None
 
 
-def ist_bootsel(port):
-    """Haengt an einem Port ein Board im BOOTSEL-Modus?
+def is_bootsel(port):
+    """Is a board in BOOTSEL mode attached to a port?
 
     Args:
-        port: USB-Port als sysfs-Pfad.
+        port: USB port as a sysfs path.
 
     Returns:
-        True bei Vendor 2e8a, Produkt 0003 (RP2040-Boot-ROM).
+        True for vendor 2e8a, product 0003 (RP2040 boot ROM).
     """
     return (_sysfs(port, "idVendor") == "2e8a" and
             _sysfs(port, "idProduct") == "0003")
 
 
 def bootsel_ports():
-    """Alle USB-Ports, an denen gerade ein Board im BOOTSEL-Modus haengt.
+    """All USB ports that currently have a board in BOOTSEL mode.
 
     Returns:
-        Sortierte Liste der Ports.
+        Sorted list of the ports.
     """
     return sorted(p.name for p in Path("/sys/bus/usb/devices").iterdir()
-                  if ":" not in p.name and ist_bootsel(p.name))
+                  if ":" not in p.name and is_bootsel(p.name))
 
 
 def partition(port):
-    """Partition des BOOTSEL-Laufwerks an einem Port, sobald sie da ist.
+    """Partition of the BOOTSEL drive on a port, once it is there.
 
     Args:
-        port: USB-Port als sysfs-Pfad.
+        port: USB port as a sysfs path.
 
     Returns:
-        Geraetedatei wie '/dev/sda1', oder None, solange sie fehlt.
+        Device file like '/dev/sda1', or None as long as it is missing.
     """
-    bloecke = glob.glob(f"/sys/bus/usb/devices/{port}/{port}:1.0/"
-                        f"host*/target*/*/block/*")
-    if not bloecke:
+    blocks = glob.glob(f"/sys/bus/usb/devices/{port}/{port}:1.0/"
+                       f"host*/target*/*/block/*")
+    if not blocks:
         return None
-    dev = f"/dev/{Path(bloecke[0]).name}1"
+    dev = f"/dev/{Path(blocks[0]).name}1"
     return dev if os.path.exists(dev) else None
 
 
-def per_1200_baud(geraet):
-    """Board ueber seine USB-Konsole in den BOOTSEL-Modus schicken.
+def via_1200_baud(device):
+    """Send a board into BOOTSEL mode through its USB console.
 
-    Stellt die Konsole kurz auf 1200 Baud; das Pico SDK startet daraufhin
-    den Boot-ROM. Fehler beim Schliessen sind erwuenscht -- das Board
-    startet bereits neu.
+    Briefly sets the console to 1200 baud; the Pico SDK then starts the
+    boot ROM. Errors on closing are expected -- the board is already
+    restarting.
 
     Args:
-        geraet: Geraetelink der Konsole (tty()).
+        device: Device link of the console (tty()).
     """
     try:
-        fd = os.open(geraet, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             attr = termios.tcgetattr(fd)
             attr[4] = attr[5] = termios.B1200
@@ -250,389 +246,389 @@ def per_1200_baud(geraet):
         finally:
             os.close(fd)
     except OSError:
-        pass        # das Board startet schon neu -- gewollt
+        pass        # the board is already restarting -- intended
 
 
-def per_picotool(ser):
-    """Board mit picotool in den BOOTSEL-Modus schicken (Rueckfall).
+def via_picotool(ser):
+    """Send a board into BOOTSEL mode with picotool (fallback).
 
     Args:
-        ser: Flash-Seriennummer.
+        ser: Flash serial number.
     """
     subprocess.run([str(PICOTOOL), "reboot", "-u", "-f", "--ser", ser],
                    capture_output=True, text=True, timeout=20)
 
 
-def mountpunkt(dev):
-    """Wo ist ein Laufwerk eingehaengt?
+def mount_point(dev):
+    """Where is a drive mounted?
 
     Args:
-        dev: Geraetedatei wie '/dev/sda1'.
+        dev: Device file like '/dev/sda1'.
 
     Returns:
-        Mountpunkt oder None.
+        Mount point or None.
     """
     r = subprocess.run(["findmnt", "-rn", "-o", "TARGET", "-S", dev],
                        capture_output=True, text=True)
     return r.stdout.strip().splitlines()[0] if r.stdout.strip() else None
 
 
-def warten(bedingung, frist, schritt=0.2):
-    """Eine Bedingung wiederholt pruefen, bis sie zutrifft oder die Frist endet.
+def wait_for(condition, timeout, step=0.2):
+    """Check a condition repeatedly until it holds or the timeout ends.
 
     Args:
-        bedingung: Funktion ohne Argumente.
-        frist: Hoechstens so viele Sekunden.
-        schritt: Pause zwischen zwei Pruefungen in Sekunden.
+        condition: Function without arguments.
+        timeout: At most this many seconds.
+        step: Pause between two checks in seconds.
 
     Returns:
-        Das erste wahre Ergebnis von bedingung(), sonst ihr letztes.
+        The first true result of condition(), otherwise its last one.
     """
-    ende = time.monotonic() + frist
+    end = time.monotonic() + timeout
     while True:
-        wert = bedingung()
-        if wert or time.monotonic() > ende:
-            return wert
-        time.sleep(schritt)
+        value = condition()
+        if value or time.monotonic() > end:
+            return value
+        time.sleep(step)
 
 
-def einhaengen(dev, frist=20, abbruch=lambda: False):
-    """Laufwerk einhaengen.
+def mount(dev, timeout=20, abort=lambda: False):
+    """Mount a drive.
 
-    Die Desktop-Oberflaeche haengt RPI-RP2-Laufwerke oft selbst ein --
-    dann wird deren Mountpunkt verwendet.
+    The desktop often mounts RPI-RP2 drives by itself -- then its mount
+    point is used.
 
     Args:
-        dev: Geraetedatei wie '/dev/sda1'.
-        frist: Hoechstens so viele Sekunden versuchen.
-        abbruch: Funktion ohne Argumente; liefert sie True, endet das
-            Warten vorzeitig (Board hat den BOOTSEL-Modus verlassen).
+        dev: Device file like '/dev/sda1'.
+        timeout: Try for at most this many seconds.
+        abort: Function without arguments; if it returns True, waiting
+            ends early (the board has left BOOTSEL mode).
 
     Returns:
-        Mountpunkt, oder None bei Abbruch oder Fehlschlag.
+        Mount point, or None on abort or failure.
     """
-    ABBRUCH = object()
+    ABORT = object()
 
-    def versuch():
-        """Ein Einhaengeversuch.
+    def attempt():
+        """One mount attempt.
 
         Returns:
-            Mountpunkt, ABBRUCH oder None.
+            Mount point, ABORT or None.
         """
-        if abbruch():
-            return ABBRUCH
-        m = mountpunkt(dev)
+        if abort():
+            return ABORT
+        m = mount_point(dev)
         if m:
             return m
         subprocess.run(["udisksctl", "mount", "-b", dev],
                        capture_output=True, text=True)
-        return mountpunkt(dev)
+        return mount_point(dev)
 
-    m = warten(versuch, frist, schritt=0.5)
-    return None if m is ABBRUCH else m
+    m = wait_for(attempt, timeout, step=0.5)
+    return None if m is ABORT else m
 
 
 # ------------------------------------------------------------
-# Ein Board flashen
+# Flashing one board
 # ------------------------------------------------------------
 
-class FlashFehler(Exception):
-    """Ein Board liess sich nicht flashen; der Text sagt, warum."""
+class FlashError(Exception):
+    """A board could not be flashed; the text says why."""
     pass
 
 
-class ZurueckInFirmware(FlashFehler):
-    """Das Board hat den BOOTSEL-Modus verlassen, bevor geflasht war."""
+class BackInFirmware(FlashError):
+    """The board left BOOTSEL mode before it was flashed."""
     pass
 
 
-def flash_board(adresse, uf2, ser=None, erzwingen=False, log=print):
-    """Ein Board flashen.
+def flash_board(address, uf2, ser=None, force=False, log=print):
+    """Flash one board.
 
-    Verlaesst es den BOOTSEL-Modus, bevor das Laufwerk eingehaengt ist --
-    etwa weil die Quelle gerade den Wuerfel zuruecksetzt --, beginnt der
-    Vorgang von vorn (bis zu dreimal).
+    If it leaves BOOTSEL mode before the drive is mounted -- for example
+    because the source is resetting the cube right then --, the process
+    starts over (up to three times).
 
     Args:
-        adresse: Adresse wie '0110'.
-        uf2: Pfad des Images.
-        ser: Seriennummer statt der aus boards.map.
-        erzwingen: Produktnamen vor und nach dem Flashen nicht pruefen.
-        log: Ausgabefunktion.
+        address: Address like '0110'.
+        uf2: Path of the image.
+        ser: Serial number instead of the one from boards.map.
+        force: Do not check the product name before and after flashing.
+        log: Output function.
 
     Raises:
-        FlashFehler: Das Board liess sich nicht flashen.
+        FlashError: The board could not be flashed.
     """
-    for durchgang in range(1, 4):
+    for attempt in range(1, 4):
         try:
-            _flash_board(adresse, uf2, ser, erzwingen, log)
+            _flash_board(address, uf2, ser, force, log)
             return
-        except ZurueckInFirmware as e:
-            log(f"    Durchgang {durchgang}: {e} -- noch einmal")
-    raise FlashFehler("verlaesst den BOOTSEL-Modus immer wieder von selbst")
+        except BackInFirmware as e:
+            log(f"    attempt {attempt}: {e} -- once more")
+    raise FlashError("keeps leaving BOOTSEL mode by itself")
 
 
-def _flash_board(adresse, uf2, ser, erzwingen, log):
-    """Ein Durchgang von flash_board(), Schritte 1 bis 6 (siehe Modulkopf).
+def _flash_board(address, uf2, ser, force, log):
+    """One attempt of flash_board(), steps 1 to 6 (see module header).
 
     Args:
-        adresse: Adresse wie '0110'.
-        uf2: Pfad des Images.
-        ser: Seriennummer oder None (dann aus boards.map).
-        erzwingen: Produktnamen nicht pruefen.
-        log: Ausgabefunktion.
+        address: Address like '0110'.
+        uf2: Path of the image.
+        ser: Serial number or None (then from boards.map).
+        force: Do not check the product name.
+        log: Output function.
 
     Raises:
-        ZurueckInFirmware: Das Board verliess den BOOTSEL-Modus vorzeitig.
-        FlashFehler: Jeder andere Fehlschlag.
+        BackInFirmware: The board left BOOTSEL mode early.
+        FlashError: Any other failure.
     """
-    ser = ser or seriennummern().get(adresse)
-    port = ports().get(adresse)
-    nach_flash_bootsel = Path(uf2).resolve() == NUKE.resolve()
+    ser = ser or serials().get(address)
+    port = ports().get(address)
+    bootsel_after_flash = Path(uf2).resolve() == NUKE.resolve()
 
     if not Path(uf2).exists():
-        raise FlashFehler(f"kein Image: {uf2}")
+        raise FlashError(f"no image: {uf2}")
 
-    def zurueck():
-        # Wieder mit Firmware am USB statt im BOOTSEL-Modus?
-        """Ist das Board wieder mit Firmware am USB statt im BOOTSEL-Modus?
+    def back():
+        """Is the board back on USB with firmware instead of in BOOTSEL mode?
 
         Returns:
-            True, wenn seine Konsole da ist und der Port kein BOOTSEL meldet.
+            True if its console is there and the port reports no BOOTSEL.
         """
-        return ser and tty(ser) and not (port and ist_bootsel(port))
+        return ser and tty(ser) and not (port and is_bootsel(port))
 
-    # 1./2. In den BOOTSEL-Modus bringen
-    if port and ist_bootsel(port):
-        log("    steht schon im BOOTSEL-Modus")
+    # 1./2. Get it into BOOTSEL mode
+    if port and is_bootsel(port):
+        log("    already in BOOTSEL mode")
     else:
         if not ser:
-            raise FlashFehler("keine Seriennummer in tools/boards.map")
-        geraet = tty(ser)
-        if not geraet:
-            raise FlashFehler("weder mit Firmware am USB noch im BOOTSEL-Modus")
-        if not erzwingen and produktname(adresse) not in geraet:
-            raise FlashFehler(f"meldet sich als {Path(geraet).name} -- falsches "
-                              f"Board? (--erzwingen, wenn gewollt)")
+            raise FlashError("no serial number in tools/boards.map")
+        device = tty(ser)
+        if not device:
+            raise FlashError("neither on USB with firmware nor in BOOTSEL mode")
+        if not force and product_name(address) not in device:
+            raise FlashError(f"reports as {Path(device).name} -- wrong "
+                             f"board? (--force if intended)")
         if not port:
-            andere = bootsel_ports()
-            if andere:
-                raise FlashFehler(f"ohne ports.map darf kein anderes Board im "
-                                  f"BOOTSEL-Modus sein (Ports {', '.join(andere)})")
-        for versuch, weg in enumerate(("1200 Baud", "1200 Baud", "picotool"), 1):
-            if weg == "picotool":
-                per_picotool(ser)
+            others = bootsel_ports()
+            if others:
+                raise FlashError(f"without ports.map no other board may be in "
+                                 f"BOOTSEL mode (ports {', '.join(others)})")
+        for attempt, way in enumerate(("1200 baud", "1200 baud", "picotool"), 1):
+            if way == "picotool":
+                via_picotool(ser)
             elif tty(ser):
-                per_1200_baud(tty(ser))
+                via_1200_baud(tty(ser))
             if port:
-                ok = warten(lambda: ist_bootsel(port), 5)
+                ok = wait_for(lambda: is_bootsel(port), 5)
             else:
-                ok = warten(lambda: len(bootsel_ports()) == 1, 5)
+                ok = wait_for(lambda: len(bootsel_ports()) == 1, 5)
             if ok:
                 break
-            log(f"    Versuch {versuch} ({weg}): nicht im BOOTSEL-Modus")
+            log(f"    attempt {attempt} ({way}): not in BOOTSEL mode")
         else:
-            raise FlashFehler("geht nicht in den BOOTSEL-Modus")
+            raise FlashError("does not go into BOOTSEL mode")
         if not port:
             port = bootsel_ports()[0]
 
-    # 3./4. Laufwerk einhaengen
-    dev = warten(lambda: partition(port) or zurueck(), 10)
-    if not dev or zurueck():
-        if zurueck():
-            raise ZurueckInFirmware("hat den BOOTSEL-Modus von selbst verlassen")
-        raise FlashFehler(f"kein BOOTSEL-Laufwerk an Port {port}")
-    mnt = einhaengen(dev, abbruch=zurueck)
+    # 3./4. Mount the drive
+    dev = wait_for(lambda: partition(port) or back(), 10)
+    if not dev or back():
+        if back():
+            raise BackInFirmware("left BOOTSEL mode by itself")
+        raise FlashError(f"no BOOTSEL drive on port {port}")
+    mnt = mount(dev, abort=back)
     if not mnt:
-        if zurueck():
-            raise ZurueckInFirmware("hat den BOOTSEL-Modus von selbst verlassen")
-        raise FlashFehler(f"Laufwerk {dev} laesst sich nicht einhaengen")
+        if back():
+            raise BackInFirmware("left BOOTSEL mode by itself")
+        raise FlashError(f"drive {dev} cannot be mounted")
 
-    # 5. Kopieren
+    # 5. Copy
     try:
         shutil.copyfile(uf2, Path(mnt) / Path(uf2).name)
         os.sync()
     except OSError as e:
-        # Startet das Board schon waehrend sync neu, verschwindet das
-        # Laufwerk -- das ist kein Fehler, solange es zurueckkommt.
-        log(f"    Hinweis beim Kopieren: {e}")
+        # If the board restarts during sync already, the drive vanishes
+        # -- that is not an error, as long as it comes back.
+        log(f"    note while copying: {e}")
 
-    # 6. Rueckkehr pruefen
-    if nach_flash_bootsel:
+    # 6. Check the return
+    if bootsel_after_flash:
         time.sleep(1)
-        if not warten(lambda: ist_bootsel(port) and partition(port), 20):
-            raise FlashFehler("nach flash_nuke nicht wieder im BOOTSEL-Modus")
+        if not wait_for(lambda: is_bootsel(port) and partition(port), 20):
+            raise FlashError("not back in BOOTSEL mode after flash_nuke")
         return
     if not ser:
-        log("    keine Seriennummer bekannt -- Rueckkehr nicht pruefbar")
+        log("    no serial number known -- return cannot be checked")
         return
-    geraet = warten(lambda: tty(ser), 30, schritt=0.5)
-    if not geraet:
-        raise FlashFehler("nach dem Flashen nicht zurueckgekommen")
-    if not erzwingen and produktname(adresse) not in geraet:
-        raise FlashFehler(f"kam als {Path(geraet).name} zurueck -- falsches Image?")
+    device = wait_for(lambda: tty(ser), 30, step=0.5)
+    if not device:
+        raise FlashError("did not come back after flashing")
+    if not force and product_name(address) not in device:
+        raise FlashError(f"came back as {Path(device).name} -- wrong image?")
 
 
-def wuerfelreset_abwarten(log=print):
-    """Den Start-Reset der frisch geflashten Quelle sofort ausloesen.
+def await_cube_reset(log=print):
+    """Trigger the start reset of the freshly flashed source right away.
 
-    Oeffnet kurz die Konsole der Quelle -- dann wartet sie nicht 8 s auf
-    eine, sondern setzt den Wuerfel gleich zurueck -- und wartet, bis alle
-    Knoten danach wieder am USB sind.
+    Briefly opens the console of the source -- then it does not wait
+    8 s for one but resets the cube immediately -- and waits until all
+    nodes are back on USB afterwards.
 
     Args:
-        log: Ausgabefunktion.
+        log: Output function.
     """
-    sers = seriennummern()
-    quelle = tty(sers.get(QUELLE, "-"))
-    if not quelle:
+    sers = serials()
+    source = tty(sers.get(SOURCE, "-"))
+    if not source:
         return
     try:
-        fd = os.open(quelle, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-        time.sleep(2.0)             # Konsole offen -> Reset nach ~0,6 s
+        fd = os.open(source, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        time.sleep(2.0)             # console open -> reset after ~0.6 s
         os.close(fd)
     except OSError:
         pass
-    knoten = [s for a, s in sers.items() if a != QUELLE]
+    nodes = [s for a, s in sers.items() if a != SOURCE]
     time.sleep(1.0)
-    if warten(lambda: all(tty(s) for s in knoten), 20, schritt=0.5):
-        log("Wuerfel nach dem Start der Quelle zurueckgesetzt, alle Knoten da")
+    if wait_for(lambda: all(tty(s) for s in nodes), 20, step=0.5):
+        log("Cube reset after the start of the source, all nodes present")
     else:
-        fehlt = [a for a, s in sers.items() if a != QUELLE and not tty(s)]
-        log(f"nach dem Wuerfel-Reset nicht am USB: {' '.join(fehlt)}")
+        missing = [a for a, s in sers.items() if a != SOURCE and not tty(s)]
+        log(f"not on USB after the cube reset: {' '.join(missing)}")
 
 
-def flashen(adressen, uf2=None, ser=None, erzwingen=False, log=print):
-    """Boards nacheinander flashen, die Quelle zuletzt.
+def flash(addresses, uf2=None, ser=None, force=False, log=print):
+    """Flash boards one after the other, the source last.
 
     Args:
-        adressen: Liste von Adressen.
-        uf2: Ein Image fuer alle; None nimmt je Board das aus dem Build.
-        ser: Seriennummer statt boards.map (nur bei einem Board sinnvoll).
-        erzwingen: Produktnamen nicht pruefen.
-        log: Ausgabefunktion.
+        addresses: List of addresses.
+        uf2: One image for all; None takes each board's image from the build.
+        ser: Serial number instead of boards.map (only useful for one board).
+        force: Do not check the product name.
+        log: Output function.
 
     Returns:
-        Liste der Adressen, die fehlgeschlagen sind; leer bei Erfolg.
+        List of the addresses that failed; empty on success.
     """
-    # Die Quelle zuletzt: Ihr Wuerfel-Reset beim Start soll keinen
-    # Knoten mitten im Flashen treffen.
-    adressen = sorted(adressen, key=lambda a: a == QUELLE)
-    fehl = []
-    for a in adressen:
-        datei = uf2 or uf2_fuer(a)
-        log(f"{a}: {Path(datei).name}")
+    # The source last: its cube reset at startup must not hit a node in
+    # the middle of flashing.
+    addresses = sorted(addresses, key=lambda a: a == SOURCE)
+    failed = []
+    for a in addresses:
+        file = uf2 or uf2_for(a)
+        log(f"{a}: {Path(file).name}")
         try:
-            flash_board(a, datei, ser=ser, erzwingen=erzwingen, log=log)
+            flash_board(a, file, ser=ser, force=force, log=log)
             log("    ok")
-            if a == QUELLE and not uf2:
-                wuerfelreset_abwarten(log)
-        except (FlashFehler, subprocess.TimeoutExpired) as e:
-            log(f"    FEHLGESCHLAGEN: {e}")
-            fehl.append(a)
-    if len(adressen) > 1:
-        log(f"{len(adressen) - len(fehl)} von {len(adressen)} Boards geflasht"
-            + (f", fehlgeschlagen: {' '.join(fehl)}" if fehl else ""))
-    return fehl
+            if a == SOURCE and not uf2:
+                await_cube_reset(log)
+        except (FlashError, subprocess.TimeoutExpired) as e:
+            log(f"    FAILED: {e}")
+            failed.append(a)
+    if len(addresses) > 1:
+        log(f"{len(addresses) - len(failed)} of {len(addresses)} boards flashed"
+            + (f", failed: {' '.join(failed)}" if failed else ""))
+    return failed
 
 
-def aufspielen(modus="bench", adressen=None, log=print, **bauoptionen):
-    """Bauen und auf die Boards bringen.
+def deploy(mode="bench", addresses=None, log=print, **build_options):
+    """Build and put it on the boards.
 
     Args:
-        modus: 'bench', 'workload' oder 'nodetest'.
-        adressen: Liste von Adressen; None heisst alle 16.
-        log: Ausgabefunktion.
-        **bauoptionen: Weitere Argumente fuer bauen() (dut, ziele, route, rot).
+        mode: 'bench', 'workload' or 'nodetest'.
+        addresses: List of addresses; None means all 16.
+        log: Output function.
+        **build_options: Further arguments for build() (dut, targets,
+            route, rot).
 
     Returns:
-        True, wenn Bauen und Flashen aller Boards gelungen sind.
+        True if building and flashing all boards succeeded.
     """
-    if not bauen(modus, log=log, **bauoptionen):
+    if not build(mode, log=log, **build_options):
         return False
-    return not flashen(adressen or ALLE, log=log)
+    return not flash(addresses or ALL, log=log)
 
 
 # ------------------------------------------------------------
-# Aufruf von der Kommandozeile
+# Command line
 # ------------------------------------------------------------
 
-def _bauoptionen(ap):
-    """Die gemeinsamen Bauoptionen an einen Parser haengen.
+def _build_options(ap):
+    """Attach the common build options to a parser.
 
     Args:
-        ap: argparse-Parser oder Unterparser.
+        ap: argparse parser or subparser.
     """
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--workload", action="store_true", help="Lastbetrieb")
-    g.add_argument("--nodetest", metavar="ADR",
-                   help="Knotentest fuer Adresse (z.B. 1110) oder 'alle'")
-    ap.add_argument("--ziele", default="0x7FFE",
-                    help="Lastbetrieb: Ziele als Bitmaske (Std. 0x7FFE)")
-    ap.add_argument("--route", choices=["beide", "e-cube", "ausgeglichen"],
-                    default="beide", help="Lastbetrieb: Routing (Std. beide)")
+    g.add_argument("--workload", action="store_true", help="workload")
+    g.add_argument("--nodetest", metavar="ADDR",
+                   help="node test for an address (e.g. 1110) or 'all'")
+    ap.add_argument("--targets", default="0x7FFE",
+                    help="workload: targets as a bit mask (default 0x7FFE)")
+    ap.add_argument("--route", choices=["both", "e-cube", "balanced"],
+                    default="both", help="workload: routing (default both)")
     ap.add_argument("--rot", type=int, default=0,
-                    help="Lastbetrieb: Dimensionen rotieren, 0..3 (Std. 0)")
+                    help="workload: rotate the dimensions, 0..3 (default 0)")
 
 
-def _adressen(werte):
-    """Adressen von der Kommandozeile pruefen.
+def _addresses(values):
+    """Check addresses from the command line.
 
     Args:
-        werte: Liste aus der Kommandozeile; leer oder ['alle'] heisst alle.
+        values: List from the command line; empty or ['all'] means all.
 
     Returns:
-        Liste gueltiger Adressen.
+        List of valid addresses.
     """
-    if not werte or werte == ["alle"]:
-        return list(ALLE)
-    for a in werte:
-        if a not in ALLE:
-            sys.exit(f"unbekannte Adresse: {a}")
-    return werte
+    if not values or values == ["all"]:
+        return list(ALL)
+    for a in values:
+        if a not in ALL:
+            sys.exit(f"unknown address: {a}")
+    return values
 
 
 def main():
-    """Kommandozeile auswerten und den Befehl ausfuehren.
+    """Parse the command line and run the command.
 
     Returns:
-        0 bei Erfolg, sonst 1.
+        0 on success, otherwise 1.
     """
-    ap = argparse.ArgumentParser(description="Firmware bauen und flashen")
-    sub = ap.add_subparsers(dest="befehl", required=True)
+    ap = argparse.ArgumentParser(description="Build and flash firmware")
+    sub = ap.add_subparsers(dest="command", required=True)
 
-    b = sub.add_parser("bauen", help="Firmware bauen")
-    _bauoptionen(b)
+    b = sub.add_parser("build", help="build the firmware")
+    _build_options(b)
 
-    f = sub.add_parser("flashen", help="Boards flashen")
-    f.add_argument("--uf2", help="ein Image fuer alle genannten Boards "
-                                 "(z.B. tools/flash_nuke.uf2)")
-    f.add_argument("--ser", help="Seriennummer statt boards.map (nur ein Board)")
-    f.add_argument("--erzwingen", action="store_true",
-                   help="Produktnamen nicht pruefen")
-    f.add_argument("adressen", nargs="*", help="Adressen oder 'alle' (Std.)")
+    f = sub.add_parser("flash", help="flash boards")
+    f.add_argument("--uf2", help="one image for all named boards "
+                                 "(e.g. tools/flash_nuke.uf2)")
+    f.add_argument("--ser", help="serial number instead of boards.map (one board only)")
+    f.add_argument("--force", action="store_true",
+                   help="do not check the product name")
+    f.add_argument("addresses", nargs="*", help="addresses or 'all' (default)")
 
-    a = sub.add_parser("aufspielen", help="bauen und alle Boards flashen")
-    _bauoptionen(a)
-    a.add_argument("adressen", nargs="*", help="Adressen oder 'alle' (Std.)")
+    d = sub.add_parser("deploy", help="build and flash all boards")
+    _build_options(d)
+    d.add_argument("addresses", nargs="*", help="addresses or 'all' (default)")
 
     args = ap.parse_args()
 
-    if args.befehl in ("bauen", "aufspielen"):
-        modus = ("nodetest" if args.nodetest else
-                 "workload" if args.workload else "bench")
-        opts = dict(dut=args.nodetest or "alle", ziele=args.ziele,
+    if args.command in ("build", "deploy"):
+        mode = ("nodetest" if args.nodetest else
+                "workload" if args.workload else "bench")
+        opts = dict(dut=args.nodetest or "all", targets=args.targets,
                     route=args.route, rot=args.rot)
-        if args.befehl == "bauen":
-            return 0 if bauen(modus, **opts) else 1
-        ok = aufspielen(modus, _adressen(args.adressen), **opts)
+        if args.command == "build":
+            return 0 if build(mode, **opts) else 1
+        ok = deploy(mode, _addresses(args.addresses), **opts)
         return 0 if ok else 1
 
-    adressen = _adressen(args.adressen)
-    if args.ser and len(adressen) != 1:
-        sys.exit("--ser nur zusammen mit genau einer Adresse")
-    return 1 if flashen(adressen, uf2=args.uf2, ser=args.ser,
-                        erzwingen=args.erzwingen) else 0
+    addresses = _addresses(args.addresses)
+    if args.ser and len(addresses) != 1:
+        sys.exit("--ser only together with exactly one address")
+    return 1 if flash(addresses, uf2=args.uf2, ser=args.ser,
+                      force=args.force) else 0
 
 
 if __name__ == "__main__":

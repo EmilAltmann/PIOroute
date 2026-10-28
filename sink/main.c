@@ -3,35 +3,34 @@
 #include "pico/stdlib.h"
 
 #include "packet.h"
-#include "bericht.h"
-#include "senke.h"
+#include "report.h"
+#include "sink_hw.h"
 
 /**
  * @file sink/main.c
- * @brief Senke, Adresse 1111: Start und Auswahl des Testmodus.
+ * @brief Sink, address 1111: startup and choice of the test mode.
  *
  *
- * Welcher Modus laeuft, legt CMake fest, indem es genau eine der
- * Dateien modus_*.c dazubindet (siehe cube_firmware() in
- * CMakeLists.txt).
+ * Which mode runs is decided by CMake, which links exactly one of the
+ * files mode_*.c (see cube_firmware() in CMakeLists.txt).
  */
 
 /**
- * @brief Einstieg der Senke: Konsole, Hardware, dann der Testmodus.
+ * @brief Entry point of the sink: console, hardware, then the test mode.
  *
- * @return Kehrt nie zurueck (modus_lauf() laeuft endlos).
+ * @return Never returns (mode_run() runs forever).
  */
 int main(void)
 {
     stdio_init_all();
 
-    /* Kurz: Slot 0 beginnt wenige Sekunden nach dem Reset. */
-    konsole_warten(1200);
+    /* Short: slot 0 begins a few seconds after the reset. */
+    console_wait(1200);
 
     printf("\n");
-    printf("PIO cube sink (Knoten 1111)\n");
-    printf("===========================\n");
-    printf("Vier Eingaenge, kein Ausgang, keine Arbitrierung.\n");
+    printf("PIO cube sink (node 1111)\n");
+    printf("=========================\n");
+    printf("Four inputs, no output, no arbitration.\n");
 
     for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
         printf("  D%u: DATA=%2u STROBE=%2u SELECT=%2u READY=%2u\n",
@@ -39,9 +38,9 @@ int main(void)
                LINK_SELECT(d), LINK_READY(d));
     }
 
-    senke_init();
+    sink_init();
 
-    printf("Bereit.\n");
+    printf("Ready.\n");
 
-    modus_lauf();
+    mode_run();
 }

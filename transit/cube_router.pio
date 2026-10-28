@@ -3,52 +3,51 @@
 .origin 0
 
 ; ============================================================
-; Router-Stufe eines Transitknotens, laeuft in PIO1.
+; Router stage of a transit node, runs in PIO1.
 ;
-; Der Router sieht die Eingaenge nicht. Er bekommt seine Bits ueber
-; einen internen 3-Draht-Link von der jeweils arbitrierten
-; Eingangsstufe. Aus seiner Sicht gibt es genau EINEN Eingang --
-; der Code ist damit unabhaengig von der Zahl der Eingaenge, und
-; ein weiterer Eingang kostet hier keine Instruktion.
-;
-; ------------------------------------------------------------
-; Sprungtabelle wird zur Laufzeit gefuellt
-; ------------------------------------------------------------
-;
-; Die vier Eintraege an den Adressen 0..3 haengen von der
-; Knotenadresse ab: welche Dimensionen Ausgang sind und wo LOCAL
-; liegt. Sie werden deshalb NICHT hier festgelegt, sondern von der
-; CPU vor dem Laden in das Instruktionsarray gepatcht. Damit gibt
-; es EIN Firmware-Image fuer alle Transitknoten.
-;
-; Zwei Bit statt drei: Ein Transitknoten hat hoechstens drei
-; Ausgaenge plus LOCAL, also vier Ziele. Die eingesparten vier
-; Tabelleneintraege sind genau das, was der Knoten mit drei
-; Ausgaengen zum Hineinpassen braucht.
+; The router does not see the inputs. It gets its bits over an
+; internal 3-wire link from whichever input stage is currently
+; arbitrated. From its point of view there is exactly ONE input --
+; the code is thus independent of the number of inputs, and another
+; input costs no instruction here.
 ;
 ; ------------------------------------------------------------
-; Keine Bit-Flusskontrolle auf der Ausgangsseite
+; The jump table is filled at run time
 ; ------------------------------------------------------------
 ;
-; Die Eingangsstufe der Gegenseite haelt den Arbitrierungs-Token
-; fuer das ganze Paket und blockiert deshalb nie mitten im Paket. Der
-; Ausgang braucht darum nur Flusskontrolle auf PAKETebene: einmal
-; auf READY des Ziels warten, dann durchstreamen. Genau das macht
-; die gemeinsame Bitschleife fuer alle Ziele moeglich.
+; The four entries at addresses 0..3 depend on the node address:
+; which dimensions are outputs and where LOCAL sits. They are
+; therefore NOT fixed here but patched into the instruction array by
+; the CPU before loading. So there is ONE firmware image for all
+; transit nodes.
+;
+; Two bits instead of three: a transit node has at most three
+; outputs plus LOCAL, so four targets. The four table entries saved
+; are exactly what the node with three outputs needs to fit.
+;
+; ------------------------------------------------------------
+; No bit flow control on the output side
+; ------------------------------------------------------------
+;
+; The input stage on the other side holds the arbitration token for
+; the whole packet and therefore never blocks in the middle of a
+; packet. The output thus only needs flow control at PACKET level:
+; wait once for READY of the target, then stream through. This is
+; exactly what makes the shared bit loop for all targets possible.
 ;
 ; ------------------------------------------------------------
 ; Pins
 ; ------------------------------------------------------------
 ;
-;   INT_DATA     Eingang, IN-Basis      (intern)
-;   INT_STROBE   Eingang, IN-Basis + 1  (intern)
-;   INT_READY    Ausgang, Side-Set-Bit 0 (intern)
-;   OUT_STROBE   Ausgang, Side-Set-Bit 1 (gemeinsam)
-;   OUT_DATA     Ausgang, OUT-Gruppe     (gemeinsam)
-;   SEL_*        Ausgang, SET-Gruppe     (je Ausgang)
-;   RDY_*        Eingang                 (je Ausgang)
+;   INT_DATA     input,  IN base         (internal)
+;   INT_STROBE   input,  IN base + 1     (internal)
+;   INT_READY    output, side-set bit 0  (internal)
+;   OUT_STROBE   output, side-set bit 1  (shared)
+;   OUT_DATA     output, OUT group       (shared)
+;   SEL_*        output, SET group       (per output)
+;   RDY_*        input                   (per output)
 ;
-; Side-Set-Werte:
+; Side-set values:
 ;
 ;   side 0   INT_READY=0  OUT_STROBE=0
 ;   side 1   INT_READY=1  OUT_STROBE=0
@@ -56,19 +55,19 @@
 ; ============================================================
 
 ; ------------------------------------------------------------
-; Sprungtabelle, Adressen 0..3. Die Platzhalter werden vor dem
-; Laden durch die CPU ersetzt.
+; Jump table, addresses 0..3. The placeholders are replaced by the
+; CPU before loading.
 ; ------------------------------------------------------------
 
 public jump_table:
-    jmp entry             ; Ziel 0
-    jmp entry             ; Ziel 1
-    jmp entry             ; Ziel 2
-    jmp entry             ; Ziel 3
+    jmp entry             ; target 0
+    jmp entry             ; target 1
+    jmp entry             ; target 2
+    jmp entry             ; target 3
 
 .wrap_target
 public entry:
-    ; Y = 0 heisst "weiterleiten", Y = 1 heisst "lokal zustellen".
+    ; Y = 0 means "forward", Y = 1 means "deliver locally".
     set y, 0              side 0
     set x, 1              side 0
 
@@ -82,46 +81,43 @@ read_token:
     out pc, 2             side 0
 
 ; ------------------------------------------------------------
-; Zielpfade. Von der CPU werden nur die Tabelleneintraege
-; gepatcht; die Pfade selbst stehen fest und werden ueber die
-; Pin-Konfiguration auf die richtigen Leitungen gelegt.
+; Target paths. The CPU only patches the table entries; the paths
+; themselves are fixed and are mapped onto the right lines through
+; the pin configuration.
 ;
-; SET rastet ein, deshalb genuegt SELECT einmal pro Paket.
+; SET latches, so SELECT once per packet is enough.
 ; ------------------------------------------------------------
 
-; Die GPIO-Nummer im WAIT ist ein Platzhalter: welche READY-
-; Leitung ein Ausgang benutzt, haengt von der Knotenadresse ab.
-; Die CPU patcht sie vor dem Laden, genau wie die Sprungtabelle.
+; The GPIO number in the WAIT is a placeholder: which READY line an
+; output uses depends on the node address. The CPU patches it before
+; loading, just like the jump table.
 
 public forward_a:
-    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
-    ; meldet READY erst, wenn er SELECT gesehen hat und in
-    ; der Empfangsschleife steht -- die umgekehrte
-    ; Reihenfolge wuerde deshalb verklemmen.
+    ; SELECT FIRST, then wait for READY. The receiver only signals
+    ; READY once it has seen SELECT and sits in the receive loop --
+    ; the reverse order would therefore deadlock.
     set pins, 1           side 0
-    wait 1 gpio 0         side 0    ; READY des Ziels, gepatcht
+    wait 1 gpio 0         side 0    ; READY of the target, patched
     jmp forward_start     side 0
 
 public forward_b:
-    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
-    ; meldet READY erst, wenn er SELECT gesehen hat und in
-    ; der Empfangsschleife steht -- die umgekehrte
-    ; Reihenfolge wuerde deshalb verklemmen.
+    ; SELECT FIRST, then wait for READY. The receiver only signals
+    ; READY once it has seen SELECT and sits in the receive loop --
+    ; the reverse order would therefore deadlock.
     set pins, 2           side 0
     wait 1 gpio 0         side 0
     jmp forward_start     side 0
 
 public forward_c:
-    ; SELECT ZUERST, dann auf READY warten. Der Empfaenger
-    ; meldet READY erst, wenn er SELECT gesehen hat und in
-    ; der Empfangsschleife steht -- die umgekehrte
-    ; Reihenfolge wuerde deshalb verklemmen.
+    ; SELECT FIRST, then wait for READY. The receiver only signals
+    ; READY once it has seen SELECT and sits in the receive loop --
+    ; the reverse order would therefore deadlock.
     set pins, 4           side 0
     wait 1 gpio 0         side 0
     jmp forward_start     side 0
 
 public local_deliver:
-    ; Kein SELECT: das Paket verlaesst den Knoten nicht.
+    ; No SELECT: the packet does not leave the node.
     set y, 1              side 0
 
 forward_start:
@@ -132,22 +128,22 @@ forward_loop:
     in pins, 1            side 0
     wait 0 pin 1          side 0
 
-    ; MOV PINS schreibt ueber das OUT-Mapping, also das LSB des
-    ; ISR auf die gemeinsame OUT_DATA-Leitung.
+    ; MOV PINS writes through the OUT mapping, i.e. the LSB of the
+    ; ISR onto the shared OUT_DATA line.
     mov pins, isr         side 0
 
     nop                   side 2 [3]
 
     jmp x-- forward_loop  side 0
 
-    ; SELECT loeschen -- es rahmt das Paket fuer die Gegenseite.
+    ; Clear SELECT -- it frames the packet for the other side.
     set pins, 0           side 0
 
-    ; Weitergeleitet? Dann ist der Knoten fertig.
+    ; Forwarded? Then the node is done.
     jmp !y entry          side 0
 
-    ; Lokal: das vollstaendige Paket steht im ISR und geht an die
-    ; CPU. Blockiert bei voller FIFO -- der Rueckstau der lokalen
-    ; Senke.
+    ; Local: the complete packet is in the ISR and goes to the CPU.
+    ; Blocks when the FIFO is full -- the backpressure of local
+    ; delivery.
     push block            side 0
 .wrap

@@ -6,109 +6,108 @@
 
 /**
  * @file slot.h
- * @brief Gemeinsamer Zeitplan aller Testmodi: Uhr, Slots, Sendefenster.
+ * @brief Common schedule of all test modes: clock, slots, send window.
  *
  * ============================================================
- * Gemeinsamer Zeitplan aller Testmodi
+ * Common schedule of all test modes
  * ============================================================
  *
- * Einzelpfad-Benchmark, Lastbetrieb und Knotentest teilen sich
- * dieselbe Uhr und dieselben Slots; sie unterscheiden sich nur darin,
- * was in einem Slot passiert und wie viele Slots ein Durchlauf hat.
+ * Single-path benchmark, workload and node test share the same
+ * clock and the same slots; they only differ in what happens in a
+ * slot and how many slots a pass has.
  *
  * ------------------------------------------------------------
- * Wie sich 16 Boards ohne Steuerleitung einig werden
+ * How 16 boards agree without a control line
  * ------------------------------------------------------------
  *
- * Es gibt keinen Steuerkanal -- aber eine geteilte RUN-Leitung.
- * Alle fuenfzehn Knoten verlassen den Reset im selben Moment, und
- * time_us_64() zaehlt ab genau diesem Moment. Damit laeuft auf
- * jedem Board dieselbe Uhr, ohne dass ein Byte uebertragen wurde.
+ * There is no control channel -- but a shared RUN line. All fifteen
+ * nodes leave reset at the same moment, and time_us_64() counts from
+ * exactly that moment. So every board runs the same clock without a
+ * single byte having been transferred.
  *
- * Der Zeitplan ist reine Arithmetik: Aus der Uhr folgt die
- * Slotnummer, aus der Slotnummer der Pfad, und aus dem Pfad weiss
- * jeder Knoten selbst, ob er in diesem Slot Sender, Empfaenger
- * oder unbeteiligt ist. Die Quelle kennt ihren Nullpunkt, weil sie
- * die RUN-Leitung selbst losgelassen hat.
+ * The schedule is pure arithmetic: the clock gives the slot number,
+ * the slot number gives the path, and from the path every node knows
+ * by itself whether it is sender, receiver or not involved in this
+ * slot. The source knows its zero point because it released the RUN
+ * line itself.
  *
- * Die Genauigkeit reicht mit grossem Abstand: Die Boards starten
- * innerhalb weniger Mikrosekunden gemeinsam, und die Quarze
- * driften mit etwa 100 ppm gegeneinander -- also 0,1 ms je
- * Sekunde. Die Ruhefenster unten sind 500 ms breit, das traegt
- * rund 40 Minuten Dauerlauf.
+ * The accuracy is more than sufficient: the boards start together
+ * within a few microseconds, and the crystals drift against each
+ * other by about 100 ppm -- that is 0.1 ms per second. The quiet
+ * windows below are 500 ms wide, which carries around 40 minutes of
+ * continuous running.
  *
  * ------------------------------------------------------------
- * Aufbau eines Slots
+ * Layout of a slot
  * ------------------------------------------------------------
  *
- *   |<-- START -->|<------ Senden ------>|<---- GUARD ---->|
+ *   |<-- START -->|<------ send -------->|<---- GUARD ---->|
  *   0            100                    1600              2000 ms
  *
- * START   Alle Knoten setzen ihre State-Machines neu auf. Das ist
- *         der entscheidende Unterschied zum bisherigen Durchlauf:
- *         Ein verkeilter Knoten vergiftete dort alles, was danach
- *         gemessen wurde. Hier beginnt JEDER Slot mit einem
- *         nachweislich leeren Netz, und weil in diesem Fenster
- *         niemand sendet, ist das Neuaufsetzen gefahrlos.
+ * START   All nodes set up their state machines anew. This is the
+ *         decisive difference to the earlier continuous run: there,
+ *         one stuck node poisoned everything measured after it.
+ *         Here EVERY slot begins with a provably empty network, and
+ *         because nobody sends in this window, the rearm is safe.
  *
- * Senden  Der Sender dieses Slots speist ein, so schnell er kann.
- *         Das ist das Messfenster.
+ * send    The sender of this slot injects as fast as it can. This is
+ *         the measurement window.
  *
- * GUARD   Der Sender schweigt, das Netz laeuft leer. Ohne dieses
- *         Fenster wuerden Nachzuegler dem naechsten Slot
- *         zugeschlagen.
+ * GUARD   The sender is silent, the network drains. Without this
+ *         window late packets would be counted towards the next
+ *         slot.
  *
  */
 
 #ifndef SLOT_MS
-#define SLOT_MS        2000u          /**< Laenge eines Slots in ms */
+#define SLOT_MS        2000u          /**< Length of a slot in ms */
 #endif
 
 #ifndef SLOT_START_MS
-#define SLOT_START_MS   100u          /**< Neuaufsetzen am Slotanfang in ms */
+#define SLOT_START_MS   100u          /**< Rearm at the start of the slot in ms */
 #endif
 
 #ifndef SLOT_GUARD_MS
-#define SLOT_GUARD_MS   400u          /**< Ruhe am Slotende in ms */
+#define SLOT_GUARD_MS   400u          /**< Quiet time at the end of the slot in ms */
 #endif
 
 /*
- * Vorlauf nach dem Reset, bevor Slot 0 beginnt.
+ * Lead time after reset before slot 0 begins.
  *
- * Nicht die Boards brauchen das -- die sind nach 1,5 s bereit --,
- * sondern der HOST: Fuenfzehn CDC-Geraete melden sich neu an, und
- * bis die Aufzeichnung wieder an allen haengt, vergehen Sekunden.
- * Zu kurz gewaehlt, fehlen reproduzierbar immer dieselben ersten
- * Slots.
+ * It is not the boards that need it -- they are ready after 1.5 s --
+ * but the HOST: fifteen CDC devices re-enumerate, and it takes
+ * seconds until logging is attached to all of them again. If chosen
+ * too short, the same first slots are reproducibly missing.
  */
 #ifndef SLOT_EPOCH_MS
-#define SLOT_EPOCH_MS  8000u          /**< Vorlauf nach dem Reset bis Slot 0 in ms */
+#define SLOT_EPOCH_MS  8000u          /**< Lead time after reset until slot 0 in ms */
 #endif
 
-#define SLOT_SEND_MS   (SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS)  /**< Sendefenster je Slot in ms */
+#define SLOT_SEND_MS   (SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS)  /**< Send window per slot in ms */
 
 /* ------------------------------------------------------------ */
-/* Wo stehen wir?                                                */
+/* Where are we?                                                 */
 /* ------------------------------------------------------------ */
 
 /**
- * @brief Position in der Slotfolge.
+ * @brief Position in the slot sequence.
  */
 typedef struct {
-    int32_t  global;        /**< fortlaufende Slotnummer, -1 = Vorlauf */
-    uint16_t slot;          /**< global % Slots je Durchlauf */
-    uint16_t pass;          /**< global / Slots je Durchlauf */
+    int32_t  global;        /**< running slot number, -1 = lead time */
+    uint16_t slot;          /**< global % slots per pass */
+    uint16_t pass;          /**< global / slots per pass */
 } slot_pos_t;
 
 /**
- * @brief Slotposition zu einem Zeitpunkt.
+ * @brief Slot position at a point in time.
  *
- * Gemessen ab dem Nullpunkt der Uhr: bei den Knoten ist das der Reset,
- * bei der Quelle das Loslassen der RUN-Leitung.
+ * Measured from the zero point of the clock: for the nodes that is the
+ * reset, for the source the release of the RUN line.
  *
- * @param t_us   Zeit in us seit dem Nullpunkt.
- * @param nslots Zahl der Slots je Durchlauf (haengt am Testmodus).
- * @param p      Ziel; im Vorlauf vor Slot 0 ist p->global = -1.
+ * @param t_us   Time in us since the zero point.
+ * @param nslots Number of slots per pass (depends on the test mode).
+ * @param p      Destination; during the lead time before slot 0
+ *               p->global = -1.
  */
 static inline void slot_pos(uint64_t t_us, uint nslots, slot_pos_t *p)
 {
@@ -129,37 +128,37 @@ static inline void slot_pos(uint64_t t_us, uint nslots, slot_pos_t *p)
 }
 
 /* ------------------------------------------------------------ */
-/* Slotgrenzen als absolute Zeitpunkte                           */
+/* Slot boundaries as absolute points in time                    */
 /* ------------------------------------------------------------ */
 
 /*
- * slot_pos() teilt durch 64 Bit, und der Cortex-M0+ hat keinen
- * Dividierer -- in der Sendeschleife waeren das mehrere hundert
- * Takte je Paket. Die Grenzen werden deshalb einmal je Slot
- * ausgerechnet; in der Schleife steht dann nur noch ein Vergleich.
+ * slot_pos() divides by 64 bits, and the Cortex-M0+ has no divider --
+ * in the send loop that would be several hundred cycles per packet.
+ * The boundaries are therefore computed once per slot; the loop then
+ * only does a comparison.
  *
- * t0 ist der Nullpunkt der KNOTENUHR. Auf den Knoten ist er 0
- * (time_us_64() zaehlt ab dem Reset); die Quelle setzt ihn auf den
- * Augenblick, in dem sie die RUN-Leitung losliess.
+ * t0 is the zero point of the NODE CLOCK. On the nodes it is 0
+ * (time_us_64() counts from reset); the source sets it to the moment
+ * it released the RUN line.
  */
 
 /**
- * @brief Grenzen eines Slots als absolute Zeitpunkte in us.
+ * @brief Boundaries of a slot as absolute points in time in us.
  */
 typedef struct {
-    uint64_t end;           /**< Ende des Slots = Neuaufsetzen */
-    uint64_t send_a;        /**< Beginn des Sendefensters */
-    uint64_t send_b;        /**< Ende des Sendefensters */
-    uint32_t begin32;       /**< Slotbeginn, untere 32 Bit (Diagnosezeiten) */
+    uint64_t end;           /**< end of the slot = rearm */
+    uint64_t send_a;        /**< start of the send window */
+    uint64_t send_b;        /**< end of the send window */
+    uint32_t begin32;       /**< slot start, lower 32 bits (diagnostic times) */
 } slot_win_t;
 
 /**
- * @brief Grenzen eines Slots als absolute Zeitpunkte.
+ * @brief Boundaries of a slot as absolute points in time.
  *
- * @param t0     Nullpunkt der Knotenuhr in der Zeitrechnung des Aufrufers
- *               (Knoten: 0, Quelle: Zeitpunkt des Loslassens von RUN).
- * @param global Slotnummer; -1 liefert das Ende des Vorlaufs.
- * @param w      Ziel.
+ * @param t0     Zero point of the node clock in the caller's time base
+ *               (nodes: 0, source: moment RUN was released).
+ * @param global Slot number; -1 gives the end of the lead time.
+ * @param w      Destination.
  */
 static inline void slot_window(uint64_t t0, int32_t global, slot_win_t *w)
 {
@@ -174,11 +173,11 @@ static inline void slot_window(uint64_t t0, int32_t global, slot_win_t *w)
 }
 
 /**
- * @brief Liegt ein Zeitpunkt im Sendefenster des Slots?
+ * @brief Is a point in time inside the send window of the slot?
  *
- * @param w Grenzen des Slots (slot_window()).
- * @param t Zeitpunkt, gleiche Zeitrechnung wie w.
- * @return true zwischen send_a (einschliesslich) und send_b.
+ * @param w Boundaries of the slot (slot_window()).
+ * @param t Point in time, same time base as w.
+ * @return true between send_a (inclusive) and send_b.
  */
 static inline bool slot_sending(const slot_win_t *w, uint64_t t)
 {
