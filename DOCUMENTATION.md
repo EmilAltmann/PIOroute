@@ -1,247 +1,244 @@
-# PIO-Wuerfel: Aufbau, Protokoll, Werkzeuge
+# PIO cube: setup, protocol, tools
 
-Stand: 2026-10-15. Dieses Dokument haelt fest, wie der Aufbau
-aussieht, wie die Knoten miteinander sprechen, welche Annahmen dabei
-getroffen wurden und wo die Grenzen liegen. Es ist zum Erweitern
-gedacht -- neue Befunde bitte in den passenden Abschnitt, offene
-Fragen nach [Abschnitt 11](#11-offene-punkte).
+As of: 2026-10-15. This document records what the setup looks like,
+how the nodes talk to each other, which assumptions were made and
+where the limits are. It is meant to be extended -- please put new
+findings into the matching section, open questions into
+[section 11](#11-open-points).
 
-Einstieg und Schnellstart: [README.md](README.md).
+Introduction and quick start: [README.md](README.md).
 
 ---
 
-## Inhalt
+## Contents
 
-1. [Ueberblick](#1-ueberblick)
-2. [Hardware-Aufbau](#2-hardware-aufbau)
-3. [Link-Protokoll](#3-link-protokoll)
-4. [Knotenaufbau in PIO](#4-knotenaufbau-in-pio)
-5. [Pakete und Routing](#5-pakete-und-routing)
-6. [Gemeinsame Zeitbasis und Slots](#6-gemeinsame-zeitbasis-und-slots)
+1. [Overview](#1-overview)
+2. [Hardware setup](#2-hardware-setup)
+3. [Link protocol](#3-link-protocol)
+4. [Node structure in PIO](#4-node-structure-in-pio)
+5. [Packets and routing](#5-packets-and-routing)
+6. [Common time base and slots](#6-common-time-base-and-slots)
 7. [Tests](#7-tests)
-8. [Werkzeuge](#8-werkzeuge)
-9. [Annahmen und Einschraenkungen](#9-annahmen-und-einschraenkungen)
-10. [Ergebnisse und Befunde](#10-ergebnisse-und-befunde)
-11. [Offene Punkte](#11-offene-punkte)
-12. [Planung: naechste Benchmarks](#12-planung-naechste-benchmarks)
+8. [Tools](#8-tools)
+9. [Assumptions and limitations](#9-assumptions-and-limitations)
+10. [Results and findings](#10-results-and-findings)
+11. [Open points](#11-open-points)
+12. [Planning: next benchmarks](#12-planning-next-benchmarks)
 
 ---
 
-## 1. Ueberblick
+## 1. Overview
 
-Sechzehn Raspberry Pi Pico (RP2040) bilden einen **gerichteten
-4D-Hyperwuerfel**. Jeder Knoten hat eine 4-Bit-Adresse; eine Kante
-fuehrt immer von einer Adresse zu einer, in der **genau ein weiteres
-Bit gesetzt** ist. Der Graph ist dadurch zyklenfrei:
+Sixteen Raspberry Pi Pico (RP2040) form a **directed 4D hypercube**.
+Every node has a 4-bit address; an edge always leads from one address
+to one in which **exactly one more bit is set**. The graph is thus
+acyclic:
 
-| Rolle   | Adresse      | Eingaenge | Ausgaenge | Firmware            |
-|---------|--------------|----------:|----------:|---------------------|
-| Quelle  | `0000`       |         0 |         4 | `source/`           |
-| Transit | 14 Knoten    |       1-3 |       3-1 | `transit/` (1 Code) |
-| Senke   | `1111`       |         4 |         0 | `sink/`             |
+| Role    | Address      | Inputs | Outputs | Firmware            |
+|---------|--------------|-------:|--------:|---------------------|
+| source  | `0000`       |      0 |       4 | `source/`           |
+| transit | 14 nodes     |    1-3 |     3-1 | `transit/` (1 code) |
+| sink    | `1111`       |      4 |       0 | `sink/`             |
 
-32 gerichtete Kanten insgesamt, 24 verschiedene Wege von der Quelle
-zur Senke. Ein Knoten mit k gesetzten Bits hat k Eingaenge und 4-k
-Ausgaenge.
+32 directed edges in total, 24 different routes from the source to the
+sink. A node with k set bits has k inputs and 4-k outputs.
 
-Die gesamte Datenuebertragung laeuft in den **PIO-Bloecken**, die CPU
-erzeugt und verbraucht nur Pakete. Es gibt **keinen Steuerkanal**
-zwischen den Boards ausser einer gemeinsamen RUN-Leitung.
+All of the data transfer runs in the **PIO blocks**; the CPU only
+creates and consumes packets. There is **no control channel** between
+the boards apart from a shared RUN line.
 
-### Verzeichnisstruktur
+### Directory structure
 
 ```
-common/        gemeinsame Header und PIO-Programme
-  packet.h       Paketgeometrie, Token, Pinbelegung, Hilfsfunktionen
-  link_config.h  PIO-Taktteiler (LINK_CLKDIV)
-  link_tx.pio    Link-Sender (Quelle)
-  link_rx.pio    Link-Empfaenger (Senke)
-  slot.h         gemeinsamer Zeitplan: Uhr, Slots, Sendefenster
-  bericht.h      Uebergabe der Slotberichte an Kern 1, Konsole
-  bench.h        Einzelpfad-Benchmark: Pfade
-  workload.h     Lastbetrieb: Laststufen, Routentabellen, Nutzlast
-  nodetest.h     Knotentest: Konfigurationen, Zubringer-/Abflusswege
-source/        Firmware Quelle 0000
-  main.c           Start
-  quelle.c/.h      Hardware: vier Sende-SMs, RUN-Leitung
-  modus_*.c        je Testmodus eine Datei
-transit/       Firmware Transitknoten (ein Code, Adresse per Define)
-  main.c           Start
-  knoten.c/.h      Hardware: Router, Eingangsstufen, Einspeiser
-  modus_*.c        je Testmodus eine Datei
-  input_stage.pio  Eingangsstufe (PIO0)
-  injector.pio     Einspeiser / Token-Weiterreicher (PIO0)
-  cube_router.pio  Router (PIO1)
-sink/          Firmware Senke 1111
-  main.c, senke.c/.h, modus_*.c   wie oben
-tools/         Flashen, Mitschneiden, Auswerten
-messungen/     Rohprotokolle und Auswertungen je Lauf (lokal)
-README.md      Einstieg und Schnellstart
-DOKUMENTATION.md  dieses Dokument
+common/        shared headers and PIO programs
+  packet.h       packet geometry, tokens, pin assignment, helpers
+  link_config.h  PIO clock divider (LINK_CLKDIV)
+  link_tx.pio    link sender (source)
+  link_rx.pio    link receiver (sink)
+  slot.h         common schedule: clock, slots, send window
+  report.h       handing slot reports to core 1, console
+  bench.h        single-path benchmark: paths
+  workload.h     workload: load levels, route tables, payload
+  nodetest.h     node test: configurations, feed/egress routes
+source/        firmware of the source 0000
+  main.c           startup
+  source_hw.c/.h   hardware: four send SMs, RUN line
+  mode_*.c         one file per test mode
+transit/       firmware of the transit nodes (one code, address by define)
+  main.c           startup
+  node_hw.c/.h     hardware: router, input stages, injector
+  mode_*.c         one file per test mode
+  input_stage.pio  input stage (PIO0)
+  injector.pio     injector / token passer (PIO0)
+  cube_router.pio  router (PIO1)
+sink/          firmware of the sink 1111
+  main.c, sink_hw.c/.h, mode_*.c   as above
+tools/         flashing, recording, analysis
+measurements/  raw logs and analyses per run (local)
+README.md      introduction and quick start
+DOCUMENTATION.md  this document
 ```
 
-### Konventionen im Code
+### Conventions in the code
 
-**Sprache.** Kommentare, Docstrings und Bezeichner der Werkzeuge sind
-deutsch, Umlaute als ae/oe/ue/ss. Ausgabeformate der Firmware
-(`BENCH ...`, `WLNODE ...`) sind Schnittstellen zu den Werkzeugen und
-werden nicht nebenbei geaendert.
+**Language.** Comments, docstrings, identifiers and output are in
+English. The output formats of the firmware (`BENCH ...`,
+`WLNODE ...`) are interfaces to the tools and are not changed in
+passing. Logs of the earlier German firmware remain readable:
+`tools/cubelog.py` translates their field names and values
+(`OLD_KEYS`, `OLD_VALUES`), the German state is kept as the git tag
+`german-final`.
 
-**Python (`tools/*.py`): Docstrings nach PEP 257 im Google-Stil.**
-Jedes Modul, jede Klasse und jede Funktion hat einen Docstring. Die
-erste Zeile ist ein kurzer Satz; danach bei Bedarf Erlaeuterung und
-die Abschnitte `Args:`, `Returns:`, `Yields:`, `Raises:` (die
-Abschnittsnamen englisch, damit Werkzeuge wie pydoc oder Sphinx sie
-erkennen; der Inhalt deutsch):
+**Python (`tools/*.py`): docstrings according to PEP 257 in Google
+style.** Every module, every class and every function has a docstring.
+The first line is a short sentence; then, if needed, an explanation and
+the sections `Args:`, `Returns:`, `Yields:`, `Raises:`:
 
 ```python
-def flashen(adressen, uf2=None, log=print):
-    """Boards nacheinander flashen, die Quelle zuletzt.
+def flash(addresses, uf2=None, log=print):
+    """Flash boards one after the other, the source last.
 
     Args:
-        adressen: Liste von Adressen.
-        uf2: Ein Image fuer alle; None nimmt je Board das aus dem Build.
-        log: Ausgabefunktion.
+        addresses: List of addresses.
+        uf2: One image for all; None takes each board's image from the build.
+        log: Output function.
 
     Returns:
-        Liste der Adressen, die fehlgeschlagen sind; leer bei Erfolg.
+        List of the addresses that failed; empty on success.
     """
 ```
 
-**C (Firmware): Doxygen-Kommentare.** Jede Datei beginnt mit einem
-Block mit `@file` und `@brief`. Jede Funktion, jedes funktionsartige
-Makro und jeder `typedef` hat einen Kommentar `/** ... */` mit
-`@brief`, bei Bedarf `@param` und `@return`. Felder von Structs werden
-mit `/**< ... */` beschrieben. Oeffentliche Funktionen werden am
-Prototyp im Header dokumentiert, `static`-Funktionen an ihrer
-Definition. Laengere Begruendungen ("warum so und nicht anders")
-gehoeren weiterhin in normale Kommentare an die Stelle im Code, um die
-es geht.
+**C (firmware): Doxygen comments.** Every file starts with a block with
+`@file` and `@brief`. Every function, every function-like macro and
+every `typedef` has a comment `/** ... */` with `@brief`, and if needed
+`@param` and `@return`. Struct fields are described with `/**< ... */`.
+Public functions are documented at the prototype in the header,
+`static` functions at their definition. Longer justifications ("why
+like this and not otherwise") still belong in normal comments at the
+place in the code they are about.
 
 ```c
 /**
- * @brief Hat ein Link Platz fuer ein Paket?
+ * @brief Does a link have room for a packet?
  *
- * @param dim Dimension des Links = SM-Nummer.
- * @return true, wenn hoechstens zwei der vier Plaetze belegt sind.
+ * @param dim Dimension of the link = SM number.
+ * @return true if at most two of the four slots are occupied.
  */
-static inline bool quelle_link_frei(uint dim);
+static inline bool source_link_free(uint dim);
 ```
 
-**Pruefen:** `python3 tools/doku_pruefen.py` meldet jede Stelle, an der
-etwas fehlt, und endet dann mit Rueckgabewert 1. Vor jedem Commit
-ausfuehren.
+**Checking:** `python3 tools/check_docs.py` reports every place where
+something is missing and then ends with exit code 1. Run it before
+every commit.
 
 ---
 
-## 2. Hardware-Aufbau
+## 2. Hardware setup
 
-### Verkabelung eines Links
+### Wiring of a link
 
-Jede gerichtete Kante belegt **vier Leitungen** plus gemeinsame
-Masse. Kanonischer Pinblock je Dimension d (`packet.h`):
+Every directed edge occupies **four lines** plus common ground.
+Canonical pin block per dimension d (`packet.h`):
 
-| Offset | Signal   | Richtung               | GPIO bei d=0..3   |
+| Offset | Signal   | Direction              | GPIO for d=0..3   |
 |-------:|----------|------------------------|-------------------|
-|     +0 | `DATA`   | Sender -> Empfaenger   | 2, 6, 10, 14      |
-|     +1 | `STROBE` | Sender -> Empfaenger   | 3, 7, 11, 15      |
-|     +2 | `SELECT` | Sender -> Empfaenger   | 4, 8, 12, 16      |
-|     +3 | `READY`  | Empfaenger -> Sender   | 5, 9, 13, 17      |
+|     +0 | `DATA`   | sender -> receiver     | 2, 6, 10, 14      |
+|     +1 | `STROBE` | sender -> receiver     | 3, 7, 11, 15      |
+|     +2 | `SELECT` | sender -> receiver     | 4, 8, 12, 16      |
+|     +3 | `READY`  | receiver -> sender     | 5, 9, 13, 17      |
 
-**Empfangsseite** (Transit-Eingang, Senke): immer der kanonische Block
-der Dimension.
+**Receiving side** (transit input, sink): always the canonical block of
+the dimension.
 
-**Sendeseite der Quelle**: ebenfalls der kanonische Block, Quelle und
-Nachbar sind also GPIO-gleich verbunden (z.B. Quell-Link D3: GP14-17
-<-> GP14-17 am Knoten `1000`).
+**Sending side of the source**: also the canonical block, so source
+and neighbour are connected GPIO to same GPIO (e.g. source link D3:
+GP14-17 <-> GP14-17 at node `1000`).
 
-**Sendeseite eines Transitknotens**: Die Ausgaenge teilen sich DATA
-und STROBE, nur SELECT ist je Ausgang eigen, READY bleibt auf dem
-kanonischen Pin:
+**Sending side of a transit node**: the outputs share DATA and STROBE,
+only SELECT is per output, READY stays on the canonical pin:
 
 ```
 A.GP28 (OUT_DATA)      -> B.LINK_DATA(d)
 A.GP27 (OUT_STROBE)    -> B.LINK_STROBE(d)
-A.GP18+i (SELECT_i)    -> B.LINK_SELECT(d)   i = Index von d unter As Ausgaengen
-B.LINK_READY(d)        -> A.LINK_READY(d)    beidseitig dieselbe Pinnummer
+A.GP18+i (SELECT_i)    -> B.LINK_SELECT(d)   i = index of d among A's outputs
+B.LINK_READY(d)        -> A.LINK_READY(d)    same pin number on both sides
 ```
 
-### Weitere Pins am Transitknoten
+### Further pins on the transit node
 
-| GPIO  | Verwendung                                         |
+| GPIO  | Use                                                |
 |-------|----------------------------------------------------|
-| 0, 1  | UART0 fuer Debug-Ausgabe (1 MBaud, optional)       |
-| 18-20 | SELECT je Ausgang (SET-Gruppe des Routers)         |
-| 21    | `INT_DATA` -- interner Link, **nicht beschalten**  |
-| 22    | `INT_STROBE` -- interner Link, **nicht beschalten**|
-| 25    | Onboard-LED, Dummy-Side-Set des Einspeisers        |
-| 26    | `INT_READY` -- interner Link, **nicht beschalten** |
-| 27    | `OUT_STROBE` (gemeinsam)                           |
-| 28    | `OUT_DATA` (gemeinsam)                             |
+| 0, 1  | UART0 for debug output (1 MBaud, optional)         |
+| 18-20 | SELECT per output (SET group of the router)        |
+| 21    | `INT_DATA` -- internal link, **do not connect**    |
+| 22    | `INT_STROBE` -- internal link, **do not connect**  |
+| 25    | onboard LED, dummy side-set of the injector        |
+| 26    | `INT_READY` -- internal link, **do not connect**   |
+| 27    | `OUT_STROBE` (shared)                              |
+| 28    | `OUT_DATA` (shared)                                |
 
-Der interne Link verbindet Eingangsstufen und Router **innerhalb des
-Chips** ueber die GPIO-Eingangssynchronisierung. Die Pins tragen
-dabei echte Pegel und duerfen deshalb nirgends angeschlossen sein.
+The internal link connects input stages and router **inside the chip**
+through the GPIO input synchronisation. The pins carry real levels and
+must therefore not be connected anywhere.
 
-### RUN-Leitung (Wuerfel-Reset)
+### RUN line (cube reset)
 
-- Quelle **GP22**, Open-Drain (Wert fest 0, geschaltet wird die
-  Richtung), an den RUN-Pins aller 15 anderen Boards.
-- Die Quelle haengt **nicht** selbst an der Leitung, sonst wuerde sie
-  sich mit zuruecksetzen.
-- Impuls 20 ms (`RESET_PULSE_MS`). Slot 0 beginnt `SLOT_EPOCH_MS`
-  = 8 s nach dem Loslassen (Zeit fuer die USB-Neuanmeldung am PC).
-- Ausgeloest durch ein `r` auf der USB-Konsole der Quelle
-  (`tools/cube reset`, automatisch durch `tools/bench` und
-  `tools/langzeit.py`).
+- Source **GP22**, open drain (value fixed at 0, the direction is
+  switched), to the RUN pins of all 15 other boards.
+- The source is **not** on the line itself, otherwise it would reset
+  itself as well.
+- Pulse 20 ms (`RESET_PULSE_MS`). Slot 0 begins `SLOT_EPOCH_MS` = 8 s
+  after the release (time for USB re-enumeration at the PC).
+- Triggered by an `r` on the USB console of the source
+  (`tools/cube reset`, automatically by `tools/bench` and
+  `tools/longrun.py`).
 
-Verdrahtung: Quelle GP22 (physischer Pin 29) an RUN (Pin 30) der 15
-anderen Boards. Dazu verbindet eine gemeinsame Masse alle 16 Boards.
+Wiring: source GP22 (physical pin 29) to RUN (pin 30) of the 15 other
+boards. In addition, a common ground connects all 16 boards.
 
-### Stromversorgung und USB
+### Power supply and USB
 
-- Alle 16 Boards haengen per USB am Mess-PC (mehrere Hubs, einer mit
-  externer Versorgung). USB dient zugleich der Versorgung, dem
-  Flashen und dem Mitschnitt.
-- Masse wurde zusaetzlich verteilt (zuletzt 2026-10-14 verbessert);
-  Kontaktwiderstaende der Steckbruecken liegen ueberwiegend bei
-  1-8 Ohm, Leitungslaenge etwa 10 cm.
-- Identifikation laeuft ueber zwei Tabellen:
-  - `tools/boards.map` -- Adresse -> Flash-Seriennummer (laufende
-    Firmware).
-  - `tools/ports.map` -- Adresse -> USB-Port (BOOTSEL-Modus, dort ist
-    die Seriennummer **nicht** eindeutig).
+- All 16 boards are connected by USB to the measurement PC (several
+  hubs, one of them externally powered). USB serves for power,
+  flashing and recording at the same time.
+- Ground was additionally distributed (last improved 2026-10-14);
+  contact resistances of the jumper wires are mostly 1-8 ohms, wire
+  length about 10 cm.
+- Identification uses two tables:
+  - `tools/boards.map` -- address -> flash serial number (running
+    firmware).
+  - `tools/ports.map` -- address -> USB port (BOOTSEL mode, where the
+    serial number is **not** unique).
 
-  **Ein Board an einen anderen Port zu stecken, macht `ports.map`
-  ungueltig.**
+  **Plugging a board into another port invalidates `ports.map`.**
 
-### Vollstaendige Kabelliste
+### Complete cable list
 
-Eine Zeile je Kante, vier Adern plus Masse. In Klammern stehen die
-physischen Pins des Pico. Die Liste folgt aus denselben Regeln wie die
-Firmware (`packet.h`, `transit/knoten.c`) und deckt sich mit dem
-Aufbauplan, nach dem verkabelt wurde.
+One line per edge, four wires plus ground. The physical pins of the
+Pico are given in brackets. The list follows from the same rules as
+the firmware (`packet.h`, `transit/node_hw.c`) and matches the build
+plan the wiring was done from.
 
-Zwei Stolperfallen beim Stecken:
-- **READY** ist die einzige Ader, die rueckwaerts laeuft, und liegt an
-  beiden Enden auf derselben GPIO-Nummer. Ein READY an DATA sieht auf
-  dem Steckbrett voellig plausibel aus.
-- **SELECT** ist die einzige asymmetrische Ader: am Sender GP18, GP19
-  oder GP20 (Index des Ausgangs), am Empfaenger der SELECT-Pin seiner
-  Eingangsdimension.
+Two pitfalls when plugging:
+- **READY** is the only wire that runs backwards, and it sits on the
+  same GPIO number at both ends. A READY on DATA looks perfectly
+  plausible on the breadboard.
+- **SELECT** is the only asymmetric wire: at the sender GP18, GP19 or
+  GP20 (index of the output), at the receiver the SELECT pin of its
+  input dimension.
 
-**Quelle -> Ebene 1 (vier Kanten, Quelle quittiert jedes Bit)**
+**Source -> level 1 (four edges, the source acknowledges every bit)**
 
-| Kante | Dim. | DATA | STROBE | SELECT | READY (rueckwaerts) |
+| Edge | Dim. | DATA | STROBE | SELECT | READY (backwards) |
 |-------|------|------|--------|--------|---------------------|
 | `0000 -> 0001` | D0 | GP2 -> GP2 (4 -> 4) | GP3 -> GP3 (5 -> 5) | GP4 -> GP4 (6 -> 6) | GP5 <-> GP5 (7) |
 | `0000 -> 0010` | D1 | GP6 -> GP6 (9 -> 9) | GP7 -> GP7 (10 -> 10) | GP8 -> GP8 (11 -> 11) | GP9 <-> GP9 (12) |
 | `0000 -> 0100` | D2 | GP10 -> GP10 (14 -> 14) | GP11 -> GP11 (15 -> 15) | GP12 -> GP12 (16 -> 16) | GP13 <-> GP13 (17) |
 | `0000 -> 1000` | D3 | GP14 -> GP14 (19 -> 19) | GP15 -> GP15 (20 -> 20) | GP16 -> GP16 (21 -> 21) | GP17 <-> GP17 (22) |
 
-**Ebene 1 -> Ebene 2 (zwoelf Kanten, ab hier Router-Ausgaenge)**
+**Level 1 -> level 2 (twelve edges, router outputs from here on)**
 
-| Kante | Dim. | DATA | STROBE | SELECT | READY (rueckwaerts) |
+| Edge | Dim. | DATA | STROBE | SELECT | READY (backwards) |
 |-------|------|------|--------|--------|---------------------|
 | `0001 -> 0011` | D1 | GP28 -> GP6 (34 -> 9) | GP27 -> GP7 (32 -> 10) | GP18 -> GP8 (24 -> 11) | GP9 <-> GP9 (12) |
 | `0001 -> 0101` | D2 | GP28 -> GP10 (34 -> 14) | GP27 -> GP11 (32 -> 15) | GP19 -> GP12 (25 -> 16) | GP13 <-> GP13 (17) |
@@ -256,9 +253,9 @@ Zwei Stolperfallen beim Stecken:
 | `1000 -> 1010` | D1 | GP28 -> GP6 (34 -> 9) | GP27 -> GP7 (32 -> 10) | GP19 -> GP8 (25 -> 11) | GP9 <-> GP9 (12) |
 | `1000 -> 1100` | D2 | GP28 -> GP10 (34 -> 14) | GP27 -> GP11 (32 -> 15) | GP20 -> GP12 (26 -> 16) | GP13 <-> GP13 (17) |
 
-**Ebene 2 -> Ebene 3 (zwoelf Kanten)**
+**Level 2 -> level 3 (twelve edges)**
 
-| Kante | Dim. | DATA | STROBE | SELECT | READY (rueckwaerts) |
+| Edge | Dim. | DATA | STROBE | SELECT | READY (backwards) |
 |-------|------|------|--------|--------|---------------------|
 | `0011 -> 0111` | D2 | GP28 -> GP10 (34 -> 14) | GP27 -> GP11 (32 -> 15) | GP18 -> GP12 (24 -> 16) | GP13 <-> GP13 (17) |
 | `0011 -> 1011` | D3 | GP28 -> GP14 (34 -> 19) | GP27 -> GP15 (32 -> 20) | GP19 -> GP16 (25 -> 21) | GP17 <-> GP17 (22) |
@@ -273,10 +270,10 @@ Zwei Stolperfallen beim Stecken:
 | `1100 -> 1101` | D0 | GP28 -> GP2 (34 -> 4) | GP27 -> GP3 (32 -> 5) | GP18 -> GP4 (24 -> 6) | GP5 <-> GP5 (7) |
 | `1100 -> 1110` | D1 | GP28 -> GP6 (34 -> 9) | GP27 -> GP7 (32 -> 10) | GP19 -> GP8 (25 -> 11) | GP9 <-> GP9 (12) |
 
-**Ebene 3 -> Senke (vier Kanten, je Knoten nur ein Ausgang)**
 
-| Kante | Dim. | DATA | STROBE | SELECT | READY (rueckwaerts) |
-|-------|------|------|--------|--------|---------------------|
+**Level 3 -> sink (four edges, only one output per node)**
+
+| Edge | Dim. | DATA | STROBE | SELECT | READY (backwards) |
 | `0111 -> 1111` | D3 | GP28 -> GP14 (34 -> 19) | GP27 -> GP15 (32 -> 20) | GP18 -> GP16 (24 -> 21) | GP17 <-> GP17 (22) |
 | `1011 -> 1111` | D2 | GP28 -> GP10 (34 -> 14) | GP27 -> GP11 (32 -> 15) | GP18 -> GP12 (24 -> 16) | GP13 <-> GP13 (17) |
 | `1101 -> 1111` | D1 | GP28 -> GP6 (34 -> 9) | GP27 -> GP7 (32 -> 10) | GP18 -> GP8 (24 -> 11) | GP9 <-> GP9 (12) |
@@ -284,1089 +281,1086 @@ Zwei Stolperfallen beim Stecken:
 
 ---
 
-## 3. Link-Protokoll
+---
 
-Alle Links benutzen dieselbe Leitungsbelegung (DATA, STROBE, SELECT,
-READY). Es gibt jedoch **zwei Sendeformen**, je nachdem wer sendet.
+## 3. Link protocol
 
-### 3.1 Paketrahmen
+All links use the same line assignment (DATA, STROBE, SELECT, READY).
+There are, however, **two forms of sending**, depending on who sends.
 
-- `SELECT` rahmt ein Paket: hoch fuer die ganze Dauer, danach wieder
-  low. Es ist die einzige Leitung, die genau **einen** Empfaenger
-  meint -- noetig, weil Transitknoten DATA/STROBE an alle Nachfolger
-  gleichzeitig ausgeben.
-- `READY` ist eine **Zusage**: "ich stehe in der Empfangsschleife und
-  verliere kein Bit". Es geht erst hoch, wenn der Empfaenger SELECT
-  gesehen und den Empfang beschlossen hat (bei Transitknoten: und den
-  Arbitrierungs-Token haelt).
-- Jedes Paket hat auf jedem Link **genau 32 Bit**, LSB zuerst (das
-  Routing-Token MSB zuerst, siehe 5.1).
+### 3.1 Packet frame
 
-### 3.2 Quelle -> Transit: 4-Phasen-Handshake je Bit (`link_tx.pio`)
+- `SELECT` frames a packet: high for its whole duration, low again
+  afterwards. It is the only line that means exactly **one** receiver
+  -- needed because transit nodes put DATA/STROBE out to all
+  successors at the same time.
+- `READY` is a **promise**: "I am in the receive loop and will not lose
+  a bit". It only goes high once the receiver has seen SELECT and
+  decided to receive (for transit nodes: and holds the arbitration
+  token).
+- Every packet has **exactly 32 bits** on every link, LSB first (the
+  routing token MSB first, see 5.1).
+
+### 3.2 Source -> transit: 4-phase handshake per bit (`link_tx.pio`)
 
 ```
-Sender                         Empfaenger
+sender                         receiver
 SELECT=1
-warte READY=1      <---------  READY=1  (bereit fuer Bit)
-DATA=bit, STROBE=1 --------->  warte STROBE=1
-                               lese DATA, READY=0
-warte READY=0      <---------
-STROBE=0           --------->  warte STROBE=0
+wait READY=1       <---------  READY=1  (ready for bit)
+DATA=bit, STROBE=1 --------->  wait STROBE=1
+                               read DATA, READY=0
+wait READY=0       <---------
+STROBE=0           --------->  wait STROBE=0
 ... 32x ...
 SELECT=0
 ```
 
-Vollstaendig verriegelt: Jede Seite wartet auf eine Flanke der
-anderen, die Pulsbreite regelt sich selbst. Die Bitanzahl kommt je
-Paket aus der FIFO (`Anzahl-1`, dann Datenwort).
+Fully interlocked: each side waits for an edge of the other, the pulse
+width regulates itself. The bit count comes from the FIFO with every
+packet (`count-1`, then the data word).
 
-### 3.3 Transit -> Nachfolger: Flusskontrolle je Paket (`cube_router.pio`)
+### 3.3 Transit -> successor: flow control per packet (`cube_router.pio`)
 
 ```
-Router                         Eingangsstufe des Nachfolgers
+router                         input stage of the successor
 SELECT_i=1
-warte READY_i=1    <---------  READY=1 (Token + SELECT gesehen)
-je Bit: DATA=bit, STROBE=1 fuer 4 Takte, dann 0
-... 32x, ohne Quittung je Bit ...
+wait READY_i=1     <---------  READY=1 (token + SELECT seen)
+per bit: DATA=bit, STROBE=1 for 4 cycles, then 0
+... 32x, without per-bit acknowledgement ...
 SELECT_i=0
 ```
 
-Der Router wartet **einmal** je Paket auf READY und schiebt dann mit
-festem 4-Takt-Strobe (`nop side 2 [3]`). Das Tempo gibt der interne
-Link vor, ueber den das Bit vom eigenen Eingang hereinkommt. Der
-Empfaenger quittiert zwar je Bit (READY faellt), der Router sieht
-sich das aber nicht an.
+The router waits **once** per packet for READY and then shifts with a
+fixed 4-cycle strobe (`nop side 2 [3]`). The pace is set by the
+internal link over which the bit comes in from its own input. The
+receiver does acknowledge every bit (READY falls), but the router does
+not look at it.
 
-Diese Form ist noetig, weil die gemeinsame Bitschleife fuer alle
-Ausgaenge sonst nicht in 32 Instruktionen passt. Sie setzt voraus,
-dass der Empfaenger jedes Bit innerhalb der Strobe-Breite abtastet
-(siehe Annahmen, Abschnitt 9).
+This form is needed because the shared bit loop for all outputs would
+otherwise not fit into 32 instructions. It assumes that the receiver
+samples every bit within the strobe width (see assumptions, section 9).
 
-### 3.4 Interner Link (Eingangsstufe/Einspeiser -> Router)
+### 3.4 Internal link (input stage/injector -> router)
 
-3-Draht-Link (`INT_DATA`, `INT_STROBE`, `INT_READY`) mit Handshake je
-Bit. Die arbitrierte Stufe schiebt 32 Paketbits plus 2 Fuellbits
-(`RELAY_BITS` = 34). Der Router liest zuerst 2 Bit Token, danach 32
-Bit Nutzdaten, die er weiterleitet oder lokal zustellt.
+3-wire link (`INT_DATA`, `INT_STROBE`, `INT_READY`) with a handshake
+per bit. The arbitrated stage shifts 32 packet bits plus 2 padding bits
+(`RELAY_BITS` = 34). The router first reads 2 bits of token, then 32
+bits of data, which it forwards or delivers locally.
 
-### 3.5 Takt
+### 3.5 Clock
 
-`LINK_CLKDIV 1.0` (`common/link_config.h`), alle PIO-SMs laufen also
-im Systemtakt (8 ns je Zyklus bei 125 MHz). **Alle Boards muessen
-denselben Wert haben**, sonst faellt der feste Strobe unter die
-Abtastschwelle der Gegenseite.
+`LINK_CLKDIV 1.0` (`common/link_config.h`), so all PIO SMs run at the
+system clock (8 ns per cycle at 125 MHz). **All boards must have the
+same value**, otherwise the fixed strobe falls below the sampling
+threshold of the other side.
 
 ---
 
-## 4. Knotenaufbau in PIO
+## 4. Node structure in PIO
 
-### Quelle (`0000`)
+### Source (`0000`)
 
-- PIO0, 4 SMs mit `link_tx`, eine je Dimension. Keine geteilte
-  Ressource, keine Arbitrierung.
-- Die CPU verbraucht das erste Routing-Token selbst (sie waehlt ja den
-  Link) und schiebt das Wort um 2 Bit nach rechts.
-- Kern 1 uebernimmt Ausgabe und Konsole (`r` = Wuerfel-Reset).
+- PIO0, 4 SMs with `link_tx`, one per dimension. No shared resource, no
+  arbitration.
+- The CPU consumes the first routing token itself (it chooses the link
+  after all) and shifts the word right by 2 bits.
+- Core 1 takes care of output and console (`r` = cube reset).
 
-### Transitknoten
+### Transit node
 
 ```
-       Eingang D_a ─► Eingangsstufe ─┐
-       Eingang D_b ─► Eingangsstufe ─┤   Token-Ring (PIO0, 4 SMs)
-            CPU    ─► Einspeiser    ─┤──► interner Link ──► Router (PIO1)
-  (frei)           ─► Einspeiser    ─┘                      │
+         input D_a ─► input stage   ─┐
+         input D_b ─► input stage   ─┤   token ring (PIO0, 4 SMs)
+            CPU    ─► injector      ─┤──► internal link ──► router (PIO1)
+  (free)           ─► injector      ─┘                      │
                                               ┌─────────────┼───────────┐
-                                           Ausgang i     Ausgang j    LOCAL
-                                        (DATA/STROBE gemeinsam,       -> RX-FIFO
-                                         SELECT_i eigen)              -> CPU
+                                           output i      output j     LOCAL
+                                        (DATA/STROBE shared,          -> RX FIFO
+                                         SELECT_i own)                -> CPU
 ```
 
-| Block | Inhalt                                       | Instruktionen |
+| Block | Content                                      | Instructions  |
 |-------|----------------------------------------------|--------------:|
-| PIO0  | k Eingangsstufen + (4-k) Einspeiser, Ring    | 24 + 7 = 31/32|
-| PIO1  | Router                                       |         32/32 |
+| PIO0  | k input stages + (4-k) injectors, ring       | 24 + 7 = 31/32|
+| PIO1  | router                                       |         32/32 |
 
-**Token-Ring:** Die vier SMs in PIO0 reichen ein einziges IRQ-Flag
-reihum weiter (`wait 1 irq 0 rel` / `irq set 1 rel`). Nur wer den
-Token haelt, darf den internen Link benutzen. Eine Stufe ohne Arbeit
-(SELECT low bzw. FIFO leer) reicht ihn sofort weiter. Eine Stufe mit
-Paket haelt ihn **fuer Empfang und Weitergabe** des ganzen Pakets.
+**Token ring:** the four SMs in PIO0 pass a single IRQ flag round
+(`wait 1 irq 0 rel` / `irq set 1 rel`). Only whoever holds the token
+may use the internal link. A stage without work (SELECT low or FIFO
+empty) passes it on immediately. A stage with a packet holds it **for
+reception and forwarding** of the whole packet.
 
-**Einspeiser:** nimmt wie eine Eingangsstufe am Ring teil, holt sein
-Paket aber aus der TX-FIFO der CPU (`mov x, status` statt
-blockierendem `pull`). Den Relay-Teil teilt er sich mit der
-Eingangsstufe, die Sprungadresse patcht die CPU zur Laufzeit. Freie
-Ring-Plaetze bekommen ebenfalls dieses Programm; ungefuettert ist es
-ein reiner Token-Weiterreicher. Eingespeist wird ueber die SM mit
-Index `input_count`.
+**Injector:** takes part in the ring like an input stage, but takes its
+packet from the CPU's TX FIFO (`mov x, status` instead of a blocking
+`pull`). It shares the relay part with the input stage; the CPU patches
+the jump address at run time. Free ring slots get this program too;
+when not fed, it is a plain token passer. Injection goes through the SM
+with index `input_count`.
 
-**Router:** liest 2 Bit Token, springt per `out pc, 2` in eine
-4-Eintraege-Sprungtabelle und leitet weiter oder stellt lokal zu
-(`push block`, Rueckstau bei voller FIFO). Sprungtabelle und die
-READY-GPIO-Nummern in den `wait`-Instruktionen patcht die CPU vor
-dem Laden aus der Knotenadresse -- **ein Image fuer alle 14
-Transitknoten**. Ungueltige Tokens zeigen auf LOCAL, damit die
-32 Bit trotzdem verbraucht werden und die Rahmung erhalten bleibt.
+**Router:** reads 2 bits of token, jumps via `out pc, 2` into a
+4-entry jump table and forwards or delivers locally (`push block`,
+backpressure when the FIFO is full). The CPU patches the jump table and
+the READY GPIO numbers in the `wait` instructions from the node address
+before loading -- **one image for all 14 transit nodes**. Invalid
+tokens point to LOCAL, so that the 32 bits are still consumed and the
+framing is preserved.
 
-### Senke (`1111`)
+### Sink (`1111`)
 
-PIO0, 4 SMs mit `link_rx`, je Eingang eine, jede mit eigener FIFO.
-Keine Arbitrierung; die CPU liest reihum.
+PIO0, 4 SMs with `link_rx`, one per input, each with its own FIFO. No
+arbitration; the CPU reads them in turn.
 
-### Neuaufsetzen (`quelle_rearm`, `knoten_rearm`, `senke_rearm`)
+### Rearm (`source_rearm`, `node_rearm`, `sink_rearm`)
 
-Zu Beginn jedes Slots setzt jeder Knoten alle SMs neu auf: deaktivieren,
-FIFOs leeren, Restart, Pins in Ruhelage, Einsprung setzen, **alle acht
-PIO0-IRQ-Flags loeschen**, genau einen Token setzen, wieder starten.
-Das ist gefahrlos, weil im Schutzfenster davor niemand sendet.
+At the start of every slot each node sets up all SMs anew: disable,
+clear FIFOs, restart, pins to idle, set the entry point, **clear all
+eight PIO0 IRQ flags**, set exactly one token, start again.
+This is safe because nobody sends in the guard window before it.
 
 ---
 
-## 5. Pakete und Routing
+## 5. Packets and routing
 
-### 5.1 Knotenrelatives Token
+### 5.1 Node-relative token
 
-2 Bit je Hop reichen nicht fuer 4 Dimensionen **plus** LOCAL, aber fuer
-die Ziele eines einzelnen Knotens: hoechstens 3 Ausgaenge + LOCAL.
-Das Token indiziert deshalb die Zielliste **dieses** Knotens:
-aufsteigend die Dimensionen mit Adressbit 0, danach LOCAL.
+2 bits per hop are not enough for 4 dimensions **plus** LOCAL, but
+they are enough for the targets of a single node: at most 3 outputs +
+LOCAL. The token therefore indexes the target list of **this** node:
+the dimensions with address bit 0 in ascending order, then LOCAL.
 
-| Knoten | Ausgaenge  | Token 0 | 1  | 2     | 3     |
+| Node   | Outputs    | Token 0 | 1  | 2     | 3     |
 |--------|------------|---------|----|-------|-------|
 | 0000   | D0-D3      | D0      | D1 | D2    | D3    |
 | 0001   | D1,D2,D3   | D1      | D2 | D3    | LOCAL |
 | 0011   | D2,D3      | D2      | D3 | LOCAL | (LOCAL) |
 | 0111   | D3         | D3      | LOCAL | (LOCAL) | (LOCAL) |
 
-Das Token laeuft **MSB zuerst** (`reverse_token()`), damit es beim
-shift-left des Routers in den unteren Bits landet. Jeder Knoten
-verbraucht 2 Bit und haengt hinten 2 Nullen an; die Nutzlast rueckt
-je Hop um einen Slot nach vorn. Lokal zugestellte Pakete kommen
-bitverkehrt bei der CPU an (`bench_reverse32`).
+The token travels **MSB first** (`reverse_token()`), so that it lands
+in the low bits when the router shifts left. Every node consumes 2 bits
+and appends 2 zeros at the back; the payload moves forward by one slot
+per hop. Locally delivered packets arrive bit-reversed at the CPU
+(`reverse32()`).
 
-Die Senke hat keinen Router und verbraucht **kein** Token.
+The sink has no router and consumes **no** token.
 
-### 5.2 Paketformate
+### 5.2 Packet formats
 
-**Einzelpfad-Benchmark** -- immer vier Tokenslots:
-
-```
-[T0:2][T1:2][T2:2][T3:2][KENNUNG:4][ZAEHLER:20]
-KENNUNG = Adresse des Senders, ZAEHLER beginnt je Slot bei 0
-```
-
-**Lastbetrieb** -- kompakt: genau so viele Tokenslots wie
-verbraucht werden, die Nutzlast liegt am Ziel **immer bei Bit 0**
-(sonst muesste die Senke die Hop-Zahl kennen, bevor sie die Kennung
-lesen kann):
+**Single-path benchmark** -- always four token slots:
 
 ```
-[Token...][ADRESSE:4][ART:1][NUMMER:19]
-Anfrage:  ADRESSE = Zielknoten,        ART = 1
-Antwort:  ADRESSE = antwortender Knoten, ART = 0, NUMMER = die der Anfrage
+[T0:2][T1:2][T2:2][T3:2][MARKER:4][COUNTER:20]
+MARKER = address of the sender, COUNTER starts at 0 in every slot
 ```
 
-**Knotentest:**
+**Workload** -- compact: exactly as many token slots as are consumed,
+the payload at the target **always sits at bit 0** (otherwise the sink
+would have to know the hop count before it can read the marker):
 
 ```
-[Token...][ART:2][EINGANG:2][AUSGANG:2][NUMMER:18]
-ART 0 = lokal bei X, 1 = durch X zur Senke, 2 = von X eingespeist
+[tokens...][ADDRESS:4][KIND:1][NUMBER:19]
+request:   ADDRESS = target node,       KIND = 1
+response:  ADDRESS = responding node,   KIND = 0, NUMBER = that of the request
+```
+
+**Node test:**
+
+```
+[tokens...][KIND:2][INPUT:2][OUTPUT:2][NUMBER:18]
+KIND 0 = local at X, 1 = through X to the sink, 2 = injected by X
 ```
 
 ### 5.3 Routing
 
-- **Quellrouting, statisch.** Der Absender legt alle Tokens fest,
-  Router entscheiden nichts selbst.
-- **e-cube**: Bits aufsteigend setzen.
-- **ausgeglichen**: Tabellen `wl_bal_req` / `wl_bal_resp` in
-  `workload.h` (per lokaler Suche gegen das Kapazitaetsmodell
-  erzeugt). `tools/last_auswertung.py` liest sie direkt aus der Datei.
-- Anfrage (`0000 -> X`, popcount(X) Hops) plus Antwort
-  (`X -> 1111`, 4-popcount(X) Hops) sind **immer genau 4 Kanten**.
+- **Source routing, static.** The sender sets all tokens, routers do
+  not decide anything themselves.
+- **e-cube**: set bits in ascending order.
+- **balanced**: tables `wl_bal_req` / `wl_bal_resp` in `workload.h`
+  (generated by local search against the capacity model).
+  `tools/analyze_workload.py` reads them directly from the file.
+- Request (`0000 -> X`, popcount(X) hops) plus response
+  (`X -> 1111`, 4-popcount(X) hops) are **always exactly 4 edges**.
 
 ---
 
-## 6. Gemeinsame Zeitbasis und Slots
+## 6. Common time base and slots
 
-- Alle 15 Knoten verlassen den Reset ueber die RUN-Leitung gemeinsam;
-  `time_us_64()` ist damit eine gemeinsame Uhr. Die Quelle merkt sich
-  t0 beim Loslassen der Leitung.
-- Der Zeitplan ist reine Arithmetik: Uhr -> Slot -> Konfiguration.
-  Jeder Knoten weiss daraus selbst, was er im Slot zu tun hat.
+- All 15 nodes leave reset together through the RUN line;
+  `time_us_64()` is thus a common clock. The source remembers t0 when
+  it releases the line.
+- The schedule is pure arithmetic: clock -> slot -> configuration.
+  From that every node knows by itself what it has to do in the slot.
 
 ```
-|<-- START 100 ms -->|<---- Senden 1500 ms ---->|<-- GUARD 400 ms -->|
-     neu aufsetzen          Messfenster              leerlaufen
+|<-- START 100 ms -->|<----- send 1500 ms ----->|<-- GUARD 400 ms -->|
+        rearm              measurement window           drain
 ```
 
-| Konstante        | Wert    | Datei      |
+| Constant         | Value   | File       |
 |------------------|---------|------------|
 | `SLOT_MS`        | 2000    | `slot.h`   |
 | `SLOT_START_MS`  | 100     | `slot.h`   |
 | `SLOT_GUARD_MS`  | 400     | `slot.h`   |
-| `SLOT_EPOCH_MS`  | 8000    | `slot.h`, Vorlauf nach Reset fuer den Host |
+| `SLOT_EPOCH_MS`  | 8000    | `slot.h`, lead time after reset for the host |
 
-Alle sind per `#ifndef` ueberschreibbar. `tools/bench` und
-`tools/langzeit.py` lesen sie aus `slot.h`.
+All can be overridden via `#ifndef`. `tools/bench` and
+`tools/longrun.py` read them from `slot.h`.
 
-`slot_pos()` liefert die Slotnummer, `slot_window()` die Grenzen des
-Slots als absolute Zeitpunkte. Diese werden je Slot einmal berechnet,
-weil der Cortex-M0+ keinen Dividierer hat; in den Schleifen steht dann
-nur noch ein Vergleich (`slot_sending()`).
+`slot_pos()` gives the slot number, `slot_window()` the boundaries of
+the slot as absolute points in time. These are computed once per slot,
+because the Cortex-M0+ has no divider; the loops then only do a
+comparison (`slot_sending()`).
 
 ---
 
 ## 7. Tests
 
-Welcher Test laeuft, entscheidet die Firmware zur Uebersetzungszeit.
-**Alle 16 Boards muessen mit denselben Optionen gebaut und geflasht
-sein** -- jeder leitet den Zeitplan unabhaengig ab, ein Board im
-falschen Modus zeigt keinen Fehler, sondern nur Leere.
+Which test runs is decided by the firmware at compile time. **All 16
+boards must be built and flashed with the same options** -- each one
+derives the schedule independently; a board in the wrong mode shows no
+error, only emptiness.
 
-Jede Firmware hat je Modus eine Datei `modus_bench.c`,
-`modus_workload.c`, `modus_nodetest.c`; `cube_firmware()` in
-`CMakeLists.txt` bindet nur die des gewaehlten Modus ein. Die Modi
-sprechen ueber eine kleine Hardware-Schicht (`quelle.h`, `knoten.h`,
-`senke.h`) mit den PIO-Bloecken und geben ihre Slotberichte ueber
-`bericht.h` an Kern 1.
+Every firmware has one file per mode, `mode_bench.c`,
+`mode_workload.c`, `mode_nodetest.c`; `cube_firmware()` in
+`CMakeLists.txt` only links the one of the selected mode. The modes
+talk to the PIO blocks through a small hardware layer (`source_hw.h`,
+`node_hw.h`, `sink_hw.h`) and hand their slot reports to core 1
+through `report.h`.
 
-**Firmware-Kennung.** CMake ermittelt beim Konfigurieren den Commit
-(`git describe --always --dirty`; `-dirty` heisst: mit uncommitteten
-Aenderungen gebaut) und die Testmodus-Optionen. Jede Firmware schreibt
-beides vor ihrem ersten Slotbericht nach jedem Start bzw. Reset und
-danach bei jedem 32. Bericht als Zeile in ihr Protokoll (die
-Wiederholung ersetzt Zeilen, die beim Neuverbinden eines
-USB-Anschlusses verloren gehen):
+**Firmware identification.** At configure time CMake determines the
+commit (`git describe --always --dirty`; `-dirty` means: built with
+uncommitted changes) and the test mode options. Every firmware writes
+both into its log as a line before its first slot report after every
+start or reset, and then with every 32nd report (the repetition
+replaces lines that get lost while a USB port reconnects):
 
 ```
-VERSION knoten=0110 commit=1ea0af9 modus=workload ziele=0x7FFE route=beide rot=0
+VERSION node=0110 commit=1ea0af9 mode=workload targets=0x7FFE route=both rot=0
 ```
 
-Die Auswertungen und `langzeit.py` geben die Kennung aus und warnen,
-wenn nicht alle Boards denselben Stand melden. Nach jedem Commit
-konfiguriert CMake beim naechsten Bauen von selbst neu, damit die
-Kennung nicht veraltet.
+The analyses and `longrun.py` print the identification and warn if not
+all boards report the same state. After every commit CMake
+reconfigures by itself on the next build, so that the identification
+does not go stale.
 
-Vorrang in `cube_firmware()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
-Einzelpfad-Benchmark (Standard, wenn nichts gesetzt ist).
+Precedence in `cube_firmware()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
+single-path benchmark (default if nothing is set).
 
-### 7.1 CMake-Optionen
+### 7.1 CMake options
 
-| Option                  | Standard  | Wirkung |
-|-------------------------|-----------|---------|
-| `CUBE_WORKLOAD`         | `OFF`     | Lastbetrieb Anfrage -> Antwort |
-| `CUBE_WL_ROT`           | `0`       | Dimensionen um 0..3 rotieren (Symmetrietest) |
-| `CUBE_WL_TARGETS`       | `0x7FFE`  | Ziele der Anfragen als Bitmaske ueber die Adresse |
-| `CUBE_WL_ECUBE_ONLY`    | `OFF`     | nur e-cube |
-| `CUBE_WL_BALANCED_ONLY` | `OFF`     | nur ausgeglichene Tabelle |
-| `CUBE_NODETEST`         | leer      | Knotentest: Adresse (`1110`), `alle` oder leer = aus |
-| `CUBE_LOG_USB`          | `ON`      | Debug-Ausgabe ueber USB-CDC |
-| `CUBE_LOG_UART`         | `ON`      | Debug-Ausgabe ueber UART0 (GP0/GP1) |
-| `CUBE_LOG_BAUD`         | `1000000` | Baudrate der UART-Ausgabe |
+| Option                  | Default   | Effect |
+|-------------------------|-----------|--------|
+| `CUBE_WORKLOAD`         | `OFF`     | workload request -> response |
+| `CUBE_WL_ROT`           | `0`       | rotate the dimensions by 0..3 (symmetry test) |
+| `CUBE_WL_TARGETS`       | `0x7FFE`  | targets of the requests as a bit mask over the address |
+| `CUBE_WL_ECUBE_ONLY`    | `OFF`     | e-cube only |
+| `CUBE_WL_BALANCED_ONLY` | `OFF`     | balanced table only |
+| `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
+| `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
+| `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
+| `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
 
-> **Achtung, CMake-Cache:** Optionen bleiben im Cache stehen. Beim
-> Wechsel des Tests alle relevanten Optionen **ausdruecklich** setzen,
-> z.B. `-DCUBE_NODETEST=` beim Zurueckwechseln zum Lastbetrieb.
+> **Caution, CMake cache:** options stay in the cache. When switching
+> the test, set all relevant options **explicitly**, e.g.
+> `-DCUBE_NODETEST=` when switching back to the workload.
 
-Bauen und auf alle 16 Boards bringen geht in einem Schritt
-(`tools/firmware.py`, siehe 8.4). Es setzt immer alle Optionen
-ausdruecklich, die Cache-Falle oben kann also nicht zuschlagen:
+Building and putting it on all 16 boards works in one step
+(`tools/firmware.py`, see 8.4). It always sets all options explicitly,
+so the cache trap above cannot strike:
 
 ```bash
-python3 tools/firmware.py aufspielen                       # Einzelpfad-Benchmark
-python3 tools/firmware.py aufspielen --workload            # Lastbetrieb
-python3 tools/firmware.py aufspielen --workload --ziele 0x1800 --route e-cube
-python3 tools/firmware.py aufspielen --nodetest 1110       # Knotentest
+python3 tools/firmware.py deploy                            # single-path benchmark
+python3 tools/firmware.py deploy --workload                 # workload
+python3 tools/firmware.py deploy --workload --targets 0x1800 --route e-cube
+python3 tools/firmware.py deploy --nodetest 1110            # node test
 ```
 
-Nur bauen: `firmware.py bauen ...`, nur flashen: `firmware.py flashen
-[alle|ADR ...]`. Images: `build/source/cube_source.uf2`,
+Build only: `firmware.py build ...`, flash only: `firmware.py flash
+[all|ADDR ...]`. Images: `build/source/cube_source.uf2`,
 `build/sink/cube_sink.uf2`, `build/transit/cube_transit_XXXX.uf2`.
-Knotentest und Langzeittest bauen und flashen selbst
-(`tools/bench knoten`, `tools/langzeit.py --flashen`).
+The node test and the long-run test build and flash by themselves
+(`tools/bench node`, `tools/longrun.py --flash`).
 
-### 7.2 Einzelpfad-Benchmark (Standard)
+### 7.2 Single-path benchmark (default)
 
-Misst jeden der **152 gerichteten Pfade** einzeln, ohne Fremdverkehr.
-Ein Pfad ist ein Startknoten plus eine *Reihenfolge* von Dimensionen:
-`0001 -> 0011 -> 0111` und `0001 -> 0101 -> 0111` verbinden dieselben
-Knoten ueber verschiedene Kanten und sind verschiedene Messobjekte.
+Measures each of the **152 directed paths** on its own, without
+foreign traffic. A path is a start node plus an *order* of dimensions:
+`0001 -> 0011 -> 0111` and `0001 -> 0101 -> 0111` connect the same
+nodes over different edges and are different objects of measurement.
 
-| Startknoten   | freie Dim. | Pfade                  |
-|---------------|-----------:|-----------------------:|
-| `0000`        |          4 | `4+12+24+24` = **64**  |
-| je 1 Bit (x4) |          3 | `3+6+6` = 15 -> **60** |
-| je 2 Bit (x6) |          2 | `2+2` = 4 -> **24**    |
-| je 3 Bit (x4) |          1 | 1 -> **4**             |
-|               |            | **152**                |
+| Start node      | free dim. | Paths                  |
+|-----------------|----------:|-----------------------:|
+| `0000`          |         4 | `4+12+24+24` = **64**  |
+| each 1 bit (x4) |         3 | `3+6+6` = 15 -> **60** |
+| each 2 bits (x6)|         2 | `2+2` = 4 -> **24**    |
+| each 3 bits (x4)|         1 | 1 -> **4**             |
+|                 |           | **152**                |
 
-Darin stecken die 24 Wege Quelle -> Senke, und jede der 32 Kanten
-kommt vor. Ein Slot = ein Pfad, ein Durchlauf = 152 x 2 s = 304 s.
+This includes the 24 routes source -> sink, and each of the 32 edges
+occurs. One slot = one path, one pass = 152 x 2 s = 304 s.
 
-- Der Sender speist so schnell ein, wie der Link abnimmt.
-- Der Empfaenger zaehlt empfangen, gesendet (= hoechster Zaehler + 1),
-  Luecken und die erste Nummer. `erste=0` heisst: Der Strom begann
-  lueckenlos, was fehlt, ging unterwegs verloren. Alles andere heisst,
-  der Empfaenger hat den Slotanfang verpasst -- ein Problem der
-  Synchronisation, nicht der Uebertragung.
-- Jeder andere Knoten meldet abgegriffenen Fremdverkehr mitsamt der
-  Absenderkennung.
+- The sender injects as fast as the link accepts.
+- The receiver counts received, sent (= highest counter + 1), gaps and
+  the first number. `first=0` means: the stream began without a gap,
+  whatever is missing was lost on the way. Anything else means the
+  receiver missed the start of the slot -- a synchronisation problem,
+  not a transmission one.
+- Every other node reports intercepted foreign traffic together with
+  the sender marker.
 
 ```
-BENCH      slot=41 durchlauf=0 von=0000 nach=1111 weg=0000>0010>0011>0111>1111
-           hops=4 empfangen=83112 gesendet=83112 luecken=0 erste=0
-BENCHTX    slot=41 ... gesendet=83112 stau=1808389 takte=1920724
-BENCHSTRAY slot=41 knoten=1001 weg=... n=17 kennungen=0010
+BENCH      slot=41 pass=0 from=0000 to=1111 path=0000>0010>0011>0111>1111
+           hops=4 received=83112 sent=83112 gaps=0 first=0
+BENCHTX    slot=41 ... sent=83112 full=1808389 loops=1920724
+BENCHSTRAY slot=41 node=1001 path=... n=17 markers=0010
 ```
 
-`stau` zaehlt, wie oft die Sende-FIFO voll war. Liegt `stau` nahe an
-`takte`, ist der **Link** der Engpass -- so soll es sein. Bleibt
-`stau` klein, hat die CPU nicht nachgeliefert, und die gemessene Rate
-ist nicht die des Netzes; die Auswertung warnt dann.
+`full` counts how often the send FIFO was full. If `full` is close to
+`loops`, the **link** is the bottleneck -- as it should be. If `full`
+stays small, the CPU did not keep up, and the measured rate is not that
+of the network; the analysis then warns.
 
-Bedienung: Firmware ohne Optionen bauen und flashen, dann
-`tools/bench lauf [durchlaeufe]`. Auswertung -> `benchmark.csv`,
-Slot-Zuordnung mit `tools/bench plan`.
+Usage: build and flash the firmware without options, then
+`tools/bench run [passes]`. Analysis -> `benchmark.csv`, slot mapping
+with `tools/bench plan`.
 
-**Fallstricke der Auswertung:**
-- Vor dem Reset laufen die Uhren nicht synchron; solche Zeilen saehen
-  aus wie Fremdverkehr. `tools/bench` verwirft deshalb alles bis
-  5 s nach dem Reset.
-- Ein Pfad ist nur messbar, wenn sein **Ziel** mitschneidet. Haengt
-  ein Board nicht am USB, fehlen seine Messungen; das Skript sagt,
-  welche.
+**Pitfalls of the analysis:**
+- Before the reset the clocks do not run in sync; such lines would look
+  like foreign traffic. `tools/bench` therefore discards everything up
+  to 5 s after the reset.
+- A path can only be measured if its **target** is recording. If a
+  board is not on USB, its measurements are missing; the script says
+  which.
 
-### 7.3 Lastbetrieb (`CUBE_WORKLOAD=ON`)
+### 7.3 Workload (`CUBE_WORKLOAD=ON`)
 
-Die Quelle schickt Anfragen (Poisson-Abstaende) an zufaellig
-gewaehlte Ziele aus `CUBE_WL_TARGETS`. Jeder Knoten antwortet nach
-gleichverteilter Bearbeitungszeit 0..`WL_DELAY_MAX_US` (100 us) an
-die Senke, **in Reihenfolge der Anfragen**.
+The source sends requests (Poisson spacing) to randomly chosen targets
+from `CUBE_WL_TARGETS`. Every node responds to the sink after a
+uniformly distributed processing time 0..`WL_DELAY_MAX_US` (100 us),
+**in the order of the requests**.
 
-| Parameter         | Wert | Bedeutung |
-|-------------------|------|-----------|
-| `WL_LEVELS`       | 12   | Laststufen: 10k, 20k, 40k, 60k, 80k, 100k, 120k, 140k, 160k, 200k, 250k Anfragen/s, 0 = so schnell es geht |
-| `WL_STRATEGIES`   | 2    | e-cube, ausgeglichen (verschraenkt, nicht nacheinander) |
-| `WL_SLOTS`        | 24   | ein Durchlauf = 48 s |
-| `WL_DELAY_MAX_US` | 100  | maximale Bearbeitungszeit |
-| `WL_QUEUE`        | 256  | offene Anfragen je Knoten, Ueberlauf = `verworfen` |
+| Parameter         | Value | Meaning |
+|-------------------|-------|---------|
+| `WL_LEVELS`       | 12    | load levels: 10k, 20k, 40k, 60k, 80k, 100k, 120k, 140k, 160k, 200k, 250k requests/s, 0 = as fast as possible |
+| `WL_STRATEGIES`   | 2     | e-cube, balanced (interleaved, not one after the other) |
+| `WL_SLOTS`        | 24    | one pass = 48 s |
+| `WL_DELAY_MAX_US` | 100   | maximum processing time |
+| `WL_QUEUE`        | 256   | open requests per node, overflow = `dropped` |
 
-Die Quelle blockiert je Link (Head-of-Line): Ist die FIFO des
-gewaehlten Links voll, wartet die naechste Anfrage. Das wird als
-`stau` und `rueckstand_us` gemeldet.
+The source blocks per link (head of line): if the FIFO of the chosen
+link is full, the next request waits. This is reported as `full` and
+`backlog_us`.
 
-Dreifache Buchfuehrung je Slot:
-- `WLTX` (Quelle): Angebot, gesendet, stau, Rueckstand, je Ziel.
-- `WLNODE` (Knoten): Anfragen, Luecken, erste Nummer, Antworten,
-  verworfen, offen, Wartezeit (Mittel/Max), Schlangenlaenge, fremd,
-  fremde Ziele. Bei Fehlern zusaetzlich `erster_fehler_us`, das rohe
-  Wort und die PCs aller SMs (6 Bit je SM, Router in Bit 24-29).
-- `WLRX` (Senke): Antworten je Knoten, Luecken, erste Nummern,
-  Ankunft je Eingang, fremd.
+Triple bookkeeping per slot:
+- `WLTX` (source): offered, sent, full, backlog, per target.
+- `WLNODE` (node): requests, gaps, first number, responses, dropped,
+  open, waiting time (mean/max), queue length, stray, stray targets.
+  On errors also `first_error_us`, the raw word and the PCs of all SMs
+  (6 bits per SM, router in bits 24-29).
+- `WLRX` (sink): responses per node, gaps, first numbers, arrivals per
+  input, stray.
 
-Auswertung -> Lastkurven je Strategie, Tabelle je Knoten bei Volllast,
-Fehlerereignisse, `lastbetrieb.csv`.
+Analysis -> load curves per strategy, table per node at full load,
+error events, `workload.csv`.
 
-### 7.4 Knotentest (`CUBE_NODETEST=<adr>|alle`)
+### 7.4 Node test (`CUBE_NODETEST=<addr>|all`)
 
-Prueft einen Knoten X isoliert unter Volllast. Jeder Eingang von X
-bekommt einen eigenen Zubringerstrom von der Quelle, alle
-gleichzeitig. Die Wege sind **knotendisjunkt** (zyklische
-Konstruktion: Eingang b0 ueber b1, b2, dann b0 usw.), ebenso die
-Abfluesse zur Senke ueber die Null-Bits. Was schiefgeht, geht also
-bei X oder an seinen Kanten schief.
+Tests a node X in isolation under full load. Every input of X gets its
+own feed stream from the source, all at the same time. The routes are
+**node-disjoint** (cyclic construction: input b0 over b1, b2, then b0
+and so on), as are the egress routes to the sink over the zero bits.
+So whatever goes wrong goes wrong at X or on its edges.
 
-Konfigurationen je Pruefling:
+Configurations per DUT:
 
-| Achse        | Werte |
-|--------------|-------|
-| Eingaenge    | jeder einzeln, dann alle zusammen (bei >1 Eingang) |
-| Lokalanteil  | 0 %, 50 %, 100 % |
-| Einspeisen   | aus, an |
+| Axis         | Values |
+|--------------|--------|
+| inputs       | each on its own, then all together (with >1 input) |
+| local share  | 0 %, 50 %, 100 % |
+| inject       | off, on |
 
-`alle` = 14 Pruefling nacheinander, 228 Slots je Durchlauf.
+`all` = 14 DUTs one after the other, 228 slots per pass.
 
-Ausgabe: `NTTX` (Quelle je Strom), `NTDUT` (Pruefling: lokal
-empfangen, eingespeist), `NTSTRAY` (Fremdzustellung an Unbeteiligte),
-`NTRX` (Senke je Strom, prueft auch den Ankunftseingang).
+Output: `NTTX` (source per stream), `NTDUT` (DUT: received locally,
+injected), `NTSTRAY` (misdelivery to nodes not involved), `NTRX` (sink
+per stream, also checks the arrival input).
 
 ---
 
-## 8. Werkzeuge
+## 8. Tools
 
-Alle Skripte liegen in `tools/` und finden das Projektverzeichnis
-selbst.
+All scripts are in `tools/` and find the project directory by
+themselves.
 
-### 8.1 `tools/bench` -- Mitschneiden und Auswerten
+### 8.1 `tools/bench` -- recording and analysis
 
-| Aufruf                              | Wirkung |
-|-------------------------------------|---------|
-| `bench lauf [n] [verz]`             | Einzelpfad-Benchmark, n Durchlaeufe (Std. 1) |
-| `bench last [n] [verz]`             | Lastbetrieb, n Durchlaeufe (Std. 5) |
-| `bench knoten <adr\|alle> [n]`      | Knotentest **bauen, alle 16 flashen**, messen (Std. 5) |
-| `bench auswerten <verz>`            | erkennt den Modus an den Protokollzeilen und wertet aus |
-| `bench plan [von] [bis]`            | welcher Slot welcher Pfad ist |
+| Command                             | Effect |
+|-------------------------------------|--------|
+| `bench run [n] [dir]`               | single-path benchmark, n passes (default 1) |
+| `bench workload [n] [dir]`          | workload, n passes (default 5) |
+| `bench node <addr\|all> [n]`        | node test: **build, flash all 16**, measure (default 5) |
+| `bench analyze <dir>`               | recognises the mode from the log lines and analyzes |
+| `bench plan [from] [to]`            | which slot is which path |
 
-Umgebungsvariable `KEIN_FLASH=1` -- bei `knoten` nur bauen, nicht
-flashen (Boards haben die passende Firmware schon).
+Environment variable `NO_FLASH=1` -- with `node` only build, do not
+flash (the boards already carry the matching firmware).
 
-Ablauf eines Laufs:
-1. Fuer **jedes** Board aus `boards.map` startet ein Leser, gebunden
-   an die Seriennummer (`/dev/serial/by-id/...`), mit
-   Selbst-Wiederverbindung.
-2. `r` an die Quelle -> Wuerfel-Reset, gemeinsame Uhr.
-3. 5 s spaeter werden alle Protokolle geleert (vorher laufen die Uhren
-   nicht synchron).
-4. Nach Ablauf: Auswertung. Ablage unter `messungen/<datum>`,
-   `messungen/last-<datum>` bzw. `messungen/knoten-<adr>-<datum>`.
+Course of a run:
+1. For **every** board from `boards.map` a reader starts, bound to the
+   serial number (`/dev/serial/by-id/...`), with automatic
+   reconnection.
+2. `r` to the source -> cube reset, common clock.
+3. 5 s later all logs are truncated (before that the clocks do not run
+   in sync).
+4. When it is over: analysis. Output under `measurements/<date>`,
+   `measurements/workload-<date>` or `measurements/node-<addr>-<date>`.
 
-`lauf` und `last` setzen voraus, dass die Boards die passende
-Firmware tragen (`firmware.py aufspielen` bzw. `aufspielen
---workload`).
+`run` and `workload` assume that the boards carry the matching
+firmware (`firmware.py deploy` or `deploy --workload`).
 
-### 8.2 `tools/cube` -- Boards mit laufender Firmware
+### 8.2 `tools/cube` -- boards with running firmware
 
-| Aufruf                     | Wirkung |
-|----------------------------|---------|
-| `cube list`                | angeschlossene Boards, Abgleich mit `boards.map`, neue werden vermerkt |
-| `cube read <adr> [sek]`    | Konsole eines Knotens mitlesen (Std. 8 s) |
-| `cube flash <adr> [ser]`   | ein Board flashen (ueber `firmware.py`); mit Seriennummer erzwungen |
-| `cube reset`               | Wuerfel-Reset ueber die Quelle |
+| Command                    | Effect |
+|----------------------------|--------|
+| `cube list`                | connected boards, compared with `boards.map`, new ones are recorded |
+| `cube read <addr> [secs]`  | read along on a node's console (default 8 s) |
+| `cube flash <addr> [ser]`  | flash one board (through `firmware.py`); forced with a serial number |
+| `cube reset`               | cube reset through the source |
 
-### 8.3 `tools/bootsel` -- Boards im BOOTSEL-Modus
+### 8.3 `tools/bootsel` -- boards in BOOTSEL mode
 
-| Aufruf                      | Wirkung |
-|-----------------------------|---------|
-| `bootsel list`              | Zustand je Port aus `ports.map` |
-| `bootsel flash <adr> <uf2>` | ein Board mit beliebigem Image flashen |
-| `bootsel loeschen-alle`     | alle mit `tools/flash_nuke.uf2` loeschen (GPIOs danach hochohmig) |
-| `bootsel flash-alle`        | alle mit dem aktuellen Build, danach Pruefung per `cube list` |
+| Command                     | Effect |
+|-----------------------------|--------|
+| `bootsel list`              | state per port from `ports.map` |
+| `bootsel flash <addr> <uf2>`| flash one board with any image |
+| `bootsel erase-all`         | erase all with `tools/flash_nuke.uf2` (GPIOs high impedance afterwards) |
+| `bootsel flash-all`         | all with the current build, then a check with `cube list` |
 
-Geflasht wird auch hier ueber `firmware.py`; `bootsel` ist nur noch
-eine bequeme Kurzform.
+Flashing goes through `firmware.py` here too; `bootsel` is just a
+convenient shorthand.
 
-### 8.4 `tools/firmware.py` -- Bauen und sicheres Flashen
+### 8.4 `tools/firmware.py` -- building and safe flashing
 
-Der **einzige** Weg, Firmware zu bauen und auf Boards zu bringen; alle
-anderen Werkzeuge rufen ihn auf.
+The **only** way to build firmware and put it on boards; all other
+tools call it.
 
-| Aufruf | Wirkung |
+| Command | Effect |
 |---|---|
-| `firmware.py bauen [Optionen]` | bauen, alle CMake-Optionen ausdruecklich gesetzt |
-| `firmware.py flashen [alle\|ADR ...]` | Boards mit dem aktuellen Build flashen |
-| `firmware.py flashen --uf2 DATEI ADR ...` | ein bestimmtes Image, z.B. `tools/flash_nuke.uf2` |
-| `firmware.py flashen --ser SER --erzwingen ADR` | bewusst ein bestimmtes Board, ohne Pruefung des Produktnamens |
-| `firmware.py aufspielen [Optionen]` | bauen und alle 16 flashen |
+| `firmware.py build [options]` | build, all CMake options set explicitly |
+| `firmware.py flash [all\|ADDR ...]` | flash boards with the current build |
+| `firmware.py flash --uf2 FILE ADDR ...` | a particular image, e.g. `tools/flash_nuke.uf2` |
+| `firmware.py flash --ser SER --force ADDR` | deliberately one particular board, without checking the product name |
+| `firmware.py deploy [options]` | build and flash all 16 |
 
-Optionen: `--workload`, `--nodetest ADR|alle`, `--ziele MASKE`,
-`--route beide|e-cube|ausgeglichen`, `--rot N`.
+Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
+`--route both|e-cube|balanced`, `--rot N`.
 
-**`picotool load` wird nicht benutzt.** Ein abgebrochener
-Schreibvorgang hinterliess bei `0011` und `0100` halbe Images, mit
-denen die Boards nicht mehr bis zum USB kamen (Rettung nur per
-flash_nuke von Hand). Ablauf je Board:
+**`picotool load` is not used.** An aborted write left half images on
+`0011` and `0100`, with which the boards no longer got as far as USB
+(rescue only by flash_nuke by hand). Procedure per board:
 
-1. Board ueber die Flash-Seriennummer finden; der USB-Produktname muss
-   zur Adresse passen.
-2. In den BOOTSEL-Modus schicken: USB-Konsole kurz auf **1200 Baud**
-   stellen (das Pico SDK startet daraufhin den Boot-ROM). Das trifft
-   genau dieses Board. `picotool reboot -u -f` nur als Rueckfall --
-   es sucht das Board im zweiten Schritt ueber die Boot-ROM-Seriennummer,
-   und die ist bei mehreren Boards gleich.
-3. BOOTSEL-Laufwerk ueber den USB-Port zuordnen (`ports.map`); ohne
-   `ports.map` darf es nur ein BOOTSEL-Geraet geben.
-4. Auf das Laufwerk warten und einhaengen. Das Blockgeraet erscheint
-   erst ~1 s nach dem Moduswechsel, udisks nimmt es noch etwas spaeter
-   an; die Desktop-Oberflaeche haengt es oft selbst ein.
-5. UF2 kopieren. Der Boot-ROM startet erst, wenn alle Bloecke da
-   sind; eine abgebrochene Kopie laesst das Board im BOOTSEL-Modus.
-6. Warten, bis das Board mit Seriennummer und richtigem Produktnamen
-   zurueck ist (nach flash_nuke: wieder im BOOTSEL-Modus).
+1. Find the board by its flash serial number; the USB product name has
+   to match the address.
+2. Send it into BOOTSEL mode: briefly set the USB console to **1200
+   baud** (the Pico SDK then starts the boot ROM). This hits exactly
+   this board. `picotool reboot -u -f` only as a fallback -- in its
+   second step it looks for the board by the boot ROM serial number,
+   and that is the same for several boards.
+3. Assign the BOOTSEL drive by its USB port (`ports.map`); without
+   `ports.map` there may only be one BOOTSEL device.
+4. Wait for the drive and mount it. The block device only appears
+   ~1 s after the mode change, udisks accepts it a little later still;
+   the desktop often mounts it by itself.
+5. Copy the UF2. The boot ROM only starts once all blocks are there;
+   an aborted copy leaves the board in BOOTSEL mode.
+6. Wait until the board is back with its serial number and the right
+   product name (after flash_nuke: in BOOTSEL mode again).
 
-**Die Quelle wird immer zuletzt geflasht.** Nach dem Start setzt sie den
-Wuerfel ueber die RUN-Leitung zurueck -- sobald sie eine Konsole hat,
-spaetestens nach 8 s. Ein Knoten, der in diesem Moment im BOOTSEL-Modus
-steht, startet dabei seine alte Firmware. Das war die Ursache dafuer,
-dass `0010` (drei Boards nach der Quelle an der Reihe) beim
-Sammelflashen regelmaessig scheiterte. Nach der Quelle oeffnet
-`firmware.py` kurz deren Konsole, damit der Reset sofort kommt, und
-wartet, bis alle Knoten wieder da sind. Verlaesst ein Board trotzdem
-den BOOTSEL-Modus vorzeitig, beginnt sein Vorgang von vorn.
+**The source is always flashed last.** After starting it resets the
+cube over the RUN line -- as soon as it has a console, at the latest
+after 8 s. A node that is in BOOTSEL mode at that moment starts its old
+firmware. That was the reason why `0010` (three boards after the
+source) regularly failed when flashing all boards. After the source,
+`firmware.py` briefly opens its console so that the reset comes right
+away, and waits until all nodes are back. If a board still leaves
+BOOTSEL mode early, its procedure starts over.
 
-Alle 16 Boards zu flashen dauert rund 90 s.
+Flashing all 16 boards takes about 90 s.
 
-### 8.5 Zuordnungstabellen
+### 8.5 Mapping tables
 
-| Datei                     | Inhalt |
-|---------------------------|--------|
-| `tools/boards.map`        | Adresse -> Flash-Seriennummer |
-| `tools/ports.map`         | Adresse -> USB-Port (sysfs-Pfad, z.B. `1-2.3`) |
-| `tools/boards.ausgemustert` | ausgetauschte Boards mit Grund |
+| File                      | Content |
+|---------------------------|---------|
+| `tools/boards.map`        | address -> flash serial number |
+| `tools/ports.map`         | address -> USB port (sysfs path, e.g. `1-2.3`) |
+| `tools/boards.retired`    | replaced boards with reason |
 
-Alle drei haengen am physischen Aufbau und werden **nicht versioniert**.
-Im Repository liegen Vorlagen (`tools/boards.map.example`,
-`tools/ports.map.example`): je Zeile Adresse und Wert, durch ein
-Leerzeichen getrennt, ohne Kommentare. Einrichten:
+All three depend on the physical setup and are **not versioned**. The
+repository has templates (`tools/boards.map.example`,
+`tools/ports.map.example`): one address and value per line, separated
+by a space, without comments. Setup:
 
-- `boards.map`: Boards mit beliebiger Wuerfel-Firmware anstecken,
-  `tools/cube list` traegt sie ein. Die Seriennummer stammt aus dem
-  Flash-Chip und bleibt beim Umflashen gleich.
-- `ports.map`: je Board der sysfs-Port, z.B. aus
-  `ls -l /dev/serial/by-id/` und `udevadm info`. Wer ein Board
-  umsteckt, muss die Zeile anpassen.
+- `boards.map`: plug in boards with any cube firmware,
+  `tools/cube list` enters them. The serial number comes from the
+  flash chip and stays the same when reflashing.
+- `ports.map`: the sysfs port per board, e.g. from
+  `ls -l /dev/serial/by-id/` and `udevadm info`. Whoever plugs a board
+  elsewhere has to adjust the line.
 
-### 8.6 `tools/langzeit.py` -- Langzeittest ueber Nacht
+### 8.6 `tools/longrun.py` -- long-run test overnight
 
-Faehrt den Lastbetrieb (alle Laststufen, beide Routings, zufaellige
-Bearbeitungszeit) endlos, wertet jeden Slot sofort aus und setzt den
-Wuerfel bei Stoerungen selbst zurueck.
+Runs the workload (all load levels, both routings, random processing
+time) endlessly, analyzes every slot right away and resets the cube by
+itself on disturbances.
 
 ```bash
-systemd-inhibit --what=sleep:idle python3 tools/langzeit.py
+systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 ```
 
-| Option             | Standard | Wirkung |
-|--------------------|----------|---------|
-| `--stunden H`      | 0        | geplante Dauer, 0 = bis Strg+C |
-| `--fehler-reset N` | 2        | Reset nach N Fehlerslots in Folge |
-| `--max-epoche MIN` | 30       | planmaessiger Reset (Vorsorge gegen Drift) |
-| `--max-versatz-ms` | 75       | groesste Spanne der Slotgrenzen aller Boards |
-| `--flashen`        | aus      | vorher Lastbetrieb-Firmware bauen und alle flashen |
-| `--ziele MASKE`    | `0x7FFE` | Ziele der Anfragen, wird gegen die Firmware geprueft |
-| `--route R`        | `beide`  | `beide`, `e-cube` oder `ausgeglichen`, ebenfalls geprueft |
-| `--verz DIR`       | `messungen/langzeit-<datum>` | Ablage |
+| Option             | Default  | Effect |
+|--------------------|----------|--------|
+| `--hours H`        | 0        | planned duration, 0 = until Ctrl+C |
+| `--error-reset N`  | 2        | reset after N faulty slots in a row |
+| `--max-epoch MIN`  | 30       | scheduled reset (precaution against drift) |
+| `--max-skew-ms`    | 75       | largest span of the slot boundaries of all boards |
+| `--flash`          | off      | build the workload firmware first and flash all boards |
+| `--targets MASK`   | `0x7FFE` | targets of the requests, checked against the firmware |
+| `--route R`        | `both`   | `both`, `e-cube` or `balanced`, also checked |
+| `--dir DIR`        | `measurements/longrun-<date>` | output |
 
-Reset-Ausloeser:
-- N Fehlerslots in Folge
-- ein Knoten liefert 6 Slots lang keinen Bericht (ein stummer
-  USB-Anschluss wird nach 5 s zuerst neu verbunden)
-- die Quelle schweigt
-- ein Board startet unerwartet neu oder verschwindet vom USB
-- der Uhrversatz wird zu gross
-- die Epoche ist abgelaufen
+Reset triggers:
+- N faulty slots in a row
+- a node delivers no report for 6 slots (a mute USB port is
+  reconnected first after 5 s)
+- the source is silent
+- a board restarts unexpectedly or vanishes from USB
+- the clock skew gets too large
+- the epoch has expired
 
-Bestaetigt die Quelle den Reset nicht, wird sie per picotool neu
-gestartet.
+If the source does not confirm the reset, it is restarted with
+picotool.
 
-Ablage:
-- `bericht.md` -- alles auf einen Blick, nach jedem Slot neu
-  geschrieben
-- `ereignisse.log`
+Output:
+- `report.md` -- everything at a glance, rewritten after every slot
+- `events.log`
 - `slots.csv`
-- `roh/XXXX.log` -- Rohzeilen mit Epoche und Uhrzeit
+- `raw/XXXX.log` -- raw lines with epoch and time
 
-**Uhrversatz:** Gemessen wird die Ankunftszeit der Slotberichte am PC.
-Direkt nach dem Reset liegen alle Knoten rund 33 ms hinter der Quelle
-(Spanne 32-36 ms): Ihre Uhr beginnt erst nach dem Hochfahren, die der
-Quelle beim Loslassen von RUN. Damit ist ein Drittel des
-100-ms-START-Fensters schon verbraucht. Die gemessene Drift ist aber
-klein (10.5): Bis zur Grenze von 75 ms reicht es fuer mehr als 3 h.
+Runs of the earlier German version (`bericht.md`, `ereignisse.log`,
+`roh/`, German columns in `slots.csv`) can still be analyzed.
 
-**ModemManager** probiert neu angemeldete serielle Geraete aus. Danach
-blieb ein Anschluss (0011) gelegentlich offen, aber stumm. Abhilfe:
-`sudo systemctl disable --now ModemManager`. Das Programm verbindet
-stumme Anschluesse ohnehin neu.
+**Clock skew:** measured is the arrival time of the slot reports at
+the PC. Right after the reset all nodes lag the source by about 33 ms
+(span 32-36 ms): their clock only starts after booting, that of the
+source when RUN is released. So a third of the 100 ms START window is
+already used up. The measured drift is small, though (10.5): it takes
+more than 3 h to reach the limit of 75 ms.
 
-**Gezielter Kantentest:** `tools/kante_test.sh [stunden]` faehrt drei
-Phasen mit `langzeit.py --flashen`, jede baut und flasht ihre Firmware
-selbst:
+**ModemManager** probes newly enumerated serial devices. Afterwards one
+port (0011) occasionally stayed open but mute. Remedy:
+`sudo systemctl disable --now ModemManager`. The program reconnects
+mute ports anyway.
 
-| Phase | Ziele | Routing | Dauer | Zweck |
-|-------|-------|---------|-------|-------|
-| 1 | 1100 + 1011 | e-cube | H | viel Verkehr auf den Verdachtskanten `0100 -> 1100` und `0011 -> 1011`, Rest still |
-| 2 | 1100 + 1011 | ausgeglichen | H | dieselben Ziele ueber andere Kanten (Kante oder Zielknoten?) |
-| 3 | alle | e-cube | 2H | wenig Verkehr auf den Kanten, volle Aktivitaet ringsum |
+**Targeted edge test:** `tools/edge_test.sh [hours]` runs three phases
+with `longrun.py --flash`, each builds and flashes its firmware
+itself:
 
-Danach ruft es `tools/kante_auswertung.py` auf. Das Skript nimmt
-beliebige Langzeit-Verzeichnisse und zeigt je Routing und Ziel:
-Weg, Anfragen, Ereignisse, verlorene Anfragen, Rate je Paket. Ohne
-Verlust steht dort die 95-%-Obergrenze.
+| Phase | Targets | Routing | Duration | Purpose |
+|-------|---------|---------|----------|---------|
+| 1 | 1100 + 1011 | e-cube | H | a lot of traffic on the suspect edges `0100 -> 1100` and `0011 -> 1011`, the rest quiet |
+| 2 | 1100 + 1011 | balanced | H | the same targets over other edges (edge or target node?) |
+| 3 | all | e-cube | 2H | little traffic on the edges, full activity around them |
 
-### 8.7 Auswerteskripte
+Afterwards it calls `tools/analyze_edges.py`. The script takes any
+long-run directories and shows per routing and target: route, requests,
+events, lost requests, rate per packet. Without loss it shows the 95 %
+upper bound instead.
 
-Aufruf jeweils `python3 tools/<skript> <verz> [messfenster_ms]`; ohne
-Angabe gilt das Messfenster aus `common/slot.h`. Alle lesen auch die
-Rohprotokolle von `langzeit.py` (`<verz>/roh/`) und trennen dann nach
-Epochen. Gemeinsame Bausteine (Pfade, Konstanten aus den Headern,
-Board-Zuordnung, Zerlegen der Protokollzeilen) liegen in
-`tools/cubelog.py`.
+### 8.7 Analysis scripts
 
-| Skript                  | Test | Ausgabe |
-|-------------------------|------|---------|
-| `bench_auswertung.py`   | Einzelpfad | Raten je Pfad, Verlust, Warnung bei CPU-limitiertem Sender, `benchmark.csv` |
-| `last_auswertung.py`    | Lastbetrieb | Modell aus den Tabellen, Lastkurven, Knotentabelle, Fehlerereignisse, `lastbetrieb.csv` |
-| `knoten_auswertung.py`  | Knotentest | Durchsatz je Konfiguration, Zufluss je Eingang, gestoerte Slots |
-| `doku_pruefen.py`      | Code | prueft Docstrings und Doxygen-Kommentare (Abschnitt 1, Konventionen) |
+Call each as `python3 tools/<script> <dir> [window_ms]`; without it the
+measurement window from `common/slot.h` applies. All of them also read
+the raw logs of `longrun.py` (`<dir>/raw/`) and then separate by epoch.
+Shared building blocks (paths, constants from the headers, board
+mapping, splitting log lines, reading logs of the German firmware) live
+in `tools/cubelog.py`.
 
-Jede Protokollzeile ist fuer sich lesbar (`schluessel=wert`), die
-Auswertung braucht keinen Zustand aus anderen Zeilen.
+| Script                  | Test | Output |
+|-------------------------|------|--------|
+| `analyze_bench.py`      | single path | rates per path, loss, warning for a CPU-limited sender, `benchmark.csv` |
+| `analyze_workload.py`   | workload | model from the tables, load curves, node table, error events, `workload.csv` |
+| `analyze_nodetest.py`   | node test | throughput per configuration, inflow per input, disturbed slots |
+| `analyze_edges.py`      | long run | error rate per target and route |
+| `check_docs.py`         | code | checks docstrings and Doxygen comments (section 1, conventions) |
 
----
-
-## 9. Annahmen und Einschraenkungen
-
-### 9.1 Annahmen
-
-| Annahme | Begruendung / Folge |
-|---------|---------------------|
-| Alle Boards verlassen den Reset gleichzeitig | einzige Synchronisation; Slotgrenzen reine Arithmetik |
-| Uhren laufen nach dem Reset synchron genug | angenommen waren ~100 ppm Drift; gemessen -2,0 bis +2,5 ppm (10.5). Massgeblich ist das START-Fenster von 100 ms: Nach dem Reset liegen die Knoten schon ~33 ms hinter der Quelle, die Spanne waechst um ~4 ms je 30 min |
-| Empfaenger tastet ein Bit innerhalb des 4-Takt-Strobes (32 ns) ab | Router-Ausgang hat keine Quittung je Bit; gilt fuer 10 cm Kabel und gleiche `LINK_CLKDIV` |
-| Leitungen sind elektrisch sauber | kein Fehlerschutz im Protokoll; ein verlorenes Bit verschiebt die Rahmung |
-| Alle Boards haben dieselbe Testfirmware | Zeitplan wird nicht ausgetauscht |
-| Interne-Link-Pins (21, 22, 26) unbeschaltet | sie tragen echte Pegel |
-| Im Schutzfenster sendet niemand | Neuaufsetzen am Slotanfang zerreisst kein Paket |
-| Ein USB-Port gehoert dauerhaft einer Adresse | BOOTSEL-Zuordnung ueber `ports.map` |
-
-### 9.2 Einschraenkungen des Protokolls
-
-- **Keine Fehlererkennung, keine Neusynchronisation.** Keine
-  Pruefsumme. Geht ein Bit verloren, zaehlt die Empfangsstufe stur
-  32 Bit ab und bleibt bis zum naechsten Neuaufsetzen falsch gerahmt.
-  Sichtbar wird das als Fremdzustellung und Luecken (Signatur:
-  Versatz um 1, 3, 5 ... Bit entlang des Weges, weil jeder Hop 2 Bit
-  verbraucht).
-- **Keine Zeitueberschreitungen in PIO.** Ein haengender Handshake
-  bleibt haengen, bis der Slot neu aufsetzt; der Rueckstau
-  verbreitet sich rueckwaerts durch das Netz.
-- **Feste Paketlaenge 32 Bit**, Nutzlast hoechstens 24 Bit (bei
-  4 Hops), kompakte Pakete auf kurzen Wegen entsprechend mehr.
-- **Gerichtet:** Ein Knoten erreicht nur Adressen, die seine Bits
-  enthalten. Es gibt keinen Rueckweg; Antworten gehen nur zur Senke.
-- **Statisches Quellrouting**, keine adaptive Wegwahl, keine
-  Umgehung gestoerter Kanten.
-
-### 9.3 Einschraenkungen der Implementierung
-
-- **Instruktionsbudget voll:** Router 32/32 (PIO1), PIO0 31/32. Jede
-  Erweiterung des Routers kostet erst Platz an anderer Stelle.
-- **Hoechstens 3 Ausgaenge + LOCAL je Transitknoten** (2-Bit-Token,
-  4-Eintraege-Sprungtabelle).
-- **Ein Paket gleichzeitig je Transitknoten.** Die Eingangsstufe
-  haelt den Ring-Token waehrend Empfang **und** Weitergabe; die
-  Eingaenge empfangen also nacheinander. Gemessen: ~75k Pakete/s je
-  Knoten gesamt, egal ob 1 oder 3 Eingaenge (bei 2 Eingaengen je
-  ~33,75k). Nur der Einspeiser kommt ohne externen Empfang aus und
-  erreicht ~145k/s.
-- **Head-of-Line-Blockierung** an der Quelle je Link im Lastbetrieb.
-- **Antworten in Reihenfolge** (FIFO je Knoten), keine
-  Umsortierung; maximal 256 offene Anfragen je Knoten.
-- **Zaehlerbreiten:** 20 Bit (Benchmark), 19 Bit (Lastbetrieb),
-  18 Bit (Knotentest) -- reicht je Slot, wird aber zwischen Slots
-  zurueckgesetzt.
-- **Board-Vergleich ueber die Uhr nur grob:** Boards haben
-  unterschiedliche Boot-Versaetze. "Wer hatte zuerst einen Fehler"
-  laesst sich zwischen Boards nicht im Millisekundenbereich
-  entscheiden (fuehrte einmal zur falschen Spur `1110`).
-- **Unverbundenes READY an der Quelle** (Pulldown) -> SM sendet nie,
-  FIFO laeuft voll, `pio_sm_put_blocking` blockiert die CPU.
-- **Ausgabe ueber USB blockiert** nicht die PIO, wohl aber die CPU
-  des Knotens; Berichte werden deshalb auf Kern 1 ausgegeben.
-
-### 9.4 Einschraenkungen der Messumgebung
-
-- 16 USB-CDC-Geraete gleichzeitig; nach dem Reset brauchen sie
-  Sekunden zum Wiederanmelden (`SLOT_EPOCH_MS` = 8 s).
-- BOOTSEL-Seriennummer nicht eindeutig (dieselbe bei mehreren
-  Boards) -> Zuordnung nur ueber den Port.
-- Ein Pfad ist nur messbar, wenn sein **Ziel** mitschneidet.
+Every log line is readable on its own (`key=value`); the analysis needs
+no state from other lines.
 
 ---
 
-## 10. Ergebnisse und Befunde
+## 9. Assumptions and limitations
 
-### 10.1 Einzelpfad-Benchmark (`messungen/20261013-142006`, 3 Durchlaeufe)
+### 9.1 Assumptions
 
-152/152 Pfade, kein Verlust, keine Luecke.
+| Assumption | Reason / consequence |
+|------------|----------------------|
+| All boards leave reset at the same time | the only synchronisation; slot boundaries are pure arithmetic |
+| Clocks run in sync well enough after the reset | ~100 ppm drift was assumed; measured -2.0 to +2.5 ppm (10.5). What matters is the START window of 100 ms: after the reset the nodes already lag the source by ~33 ms, the span grows by ~4 ms per 30 min |
+| The receiver samples a bit within the 4-cycle strobe (32 ns) | the router output has no per-bit acknowledgement; holds for 10 cm cables and equal `LINK_CLKDIV` |
+| Lines are electrically clean | no error protection in the protocol; a lost bit shifts the framing |
+| All boards carry the same test firmware | the schedule is not exchanged |
+| Internal link pins (21, 22, 26) unconnected | they carry real levels |
+| Nobody sends in the guard window | the rearm at the start of the slot tears no packet apart |
+| A USB port belongs to one address permanently | BOOTSEL mapping via `ports.map` |
 
-| Pfadtyp                     | Pfade | Rate (Pakete/s) |
+### 9.2 Limitations of the protocol
+
+- **No error detection, no resynchronisation.** No checksum. If a bit
+  is lost, the receive stage stubbornly counts off 32 bits and stays
+  misframed until the next rearm. This shows up as misdeliveries and
+  gaps (signature: shift by 1, 3, 5 ... bits along the route, because
+  every hop consumes 2 bits).
+- **No timeouts in PIO.** A hanging handshake stays hanging until the
+  slot rearms; the backpressure spreads backwards through the network.
+- **Fixed packet length of 32 bits**, payload at most 24 bits (with
+  4 hops), compact packets on short routes correspondingly more.
+- **Directed:** a node only reaches addresses that contain its bits.
+  There is no way back; responses only go to the sink.
+- **Static source routing**, no adaptive route choice, no bypassing of
+  disturbed edges.
+
+### 9.3 Limitations of the implementation
+
+- **Instruction budget full:** router 32/32 (PIO1), PIO0 31/32. Any
+  extension of the router first has to free space elsewhere.
+- **At most 3 outputs + LOCAL per transit node** (2-bit token, 4-entry
+  jump table).
+- **One packet at a time per transit node.** The input stage holds the
+  ring token during reception **and** forwarding; the inputs thus
+  receive one after the other. Measured: ~75k packets/s per node in
+  total, whether 1 or 3 inputs (with 2 inputs ~33.75k each). Only the
+  injector does without external reception and reaches ~145k/s.
+- **Head-of-line blocking** at the source per link in the workload.
+- **Responses in order** (FIFO per node), no reordering; at most 256
+  open requests per node.
+- **Counter widths:** 20 bits (benchmark), 19 bits (workload), 18 bits
+  (node test) -- enough per slot, but reset between slots.
+- **Comparing boards by the clock is only coarse:** boards have
+  different boot offsets. "Who had an error first" cannot be decided
+  between boards in the millisecond range (once led to the wrong trail
+  `1110`).
+- **Unconnected READY at the source** (pull-down) -> the SM never
+  sends, the FIFO fills up, `pio_sm_put_blocking` blocks the CPU.
+- **Output over USB blocks** not the PIO, but the node's CPU; reports
+  are therefore printed on core 1.
+
+### 9.4 Limitations of the measurement setup
+
+- 16 USB CDC devices at the same time; after the reset they need
+  seconds to re-enumerate (`SLOT_EPOCH_MS` = 8 s).
+- The BOOTSEL serial number is not unique (the same for several
+  boards) -> mapping only by port.
+- A path can only be measured if its **target** is recording.
+
+---
+
+## 10. Results and findings
+
+The measurement directories named here are local (`measurements/`, not
+versioned); they were recorded with the German firmware and are read by
+the current analysis scripts with identical results.
+
+### 10.1 Single-path benchmark (`measurements/20261013-142006`, 3 passes)
+
+152/152 paths, no loss, no gap.
+
+| Path type                   | Paths | Rate (packets/s) |
 |-----------------------------|------:|----------------:|
-| Quelle -> Nachbar (lokal)   |     4 |          ~77 900 |
-| Quelle -> 2-3 Hops (lokal)  |    36 |  74 600 - 75 200 |
-| Quelle -> Senke (4 Hops)    |    24 |          ~74 600 |
-| Transit -> Transit (lokal)  |    48 |  74 600 - 75 200 |
-| Transit -> Senke, 1 Hop     |     4 |         ~145 200 |
-| Transit -> Senke, 2-3 Hops  |    36 |  74 500 - 74 800 |
+| source -> neighbour (local) |     4 |          ~77 900 |
+| source -> 2-3 hops (local)  |    36 |  74 600 - 75 200 |
+| source -> sink (4 hops)     |    24 |          ~74 600 |
+| transit -> transit (local)  |    48 |  74 600 - 75 200 |
+| transit -> sink, 1 hop      |     4 |         ~145 200 |
+| transit -> sink, 2-3 hops   |    36 |  74 500 - 74 800 |
 
-Die Pfadrate ist fast unabhaengig von der Laenge: Engpass ist die
-Empfangsstufe eines Transitknotens (~75k/s). Ohne sie
-(Einspeiser -> Senke) verdoppelt sich die Rate.
+The path rate is almost independent of the length: the bottleneck is
+the receive stage of a transit node (~75k/s). Without it
+(injector -> sink) the rate doubles.
 
-Modellkapazitaeten (`last_auswertung.py`): Quelle -> Transit 78k,
-Transit -> Transit 75k, Transit -> Senke 145k, interner Link 145k.
+Model capacities (`analyze_workload.py`): source -> transit 78k,
+transit -> transit 75k, transit -> sink 145k, internal link 145k.
 
-### 10.2 Knotentest (`messungen/knoten-alle-20261013-170242`)
+### 10.2 Node test (`measurements/knoten-alle-20261013-170242`)
 
-Alle 14 Knoten in allen Konfigurationen sauber, ohne Verlust und
-ohne Fremdzustellung. Durchsatz je Knoten ~75-78k/s ohne
-Einspeisung, ~88-104k/s mit Einspeisung.
+All 14 nodes clean in all configurations, without loss and without
+misdelivery. Throughput per node ~75-78k/s without injection,
+~88-104k/s with injection.
 
-### 10.3 Lastbetrieb (`messungen/last-20261014-164249`, 8 Durchlaeufe)
+### 10.3 Workload (`measurements/last-20261014-164249`, 8 passes)
 
-200/200 Slots vollstaendig, 24 974 197 Transaktionen, 0 Verlust,
-0 Luecken, 0 Fremdzustellungen, kein Ueberlauf.
+200/200 slots complete, 24 974 197 transactions, 0 loss, 0 gaps,
+0 misdeliveries, no overflow.
 
-| Strategie    | Saettigung (Transaktionen/s) | Modell  | Anteil |
-|--------------|-----------------------------:|--------:|-------:|
-| e-cube       |                      103 100 | 156 000 |   66 % |
-| ausgeglichen |                      138 800 | 273 000 |   51 % |
+| Strategy     | Saturation (transactions/s) | Model   | Share  |
+|--------------|----------------------------:|--------:|-------:|
+| e-cube       |                     103 100 | 156 000 |   66 % |
+| balanced     |                     138 800 | 273 000 |   51 % |
 
-Die ausgeglichene Tabelle bringt +35 %. Die Abweichung vom Modell
-erklaert sich aus der seriellen Eingangsstufe (9.3): Unter gemischter
-Last traegt ein Knoten weniger, als das Modell aus Einzelkanten
-annimmt. Laengste Wartezeit einer faelligen Antwort: 119 us.
+The balanced table brings +35 %. The deviation from the model is
+explained by the serial input stage (9.3): under mixed load a node
+carries less than the model assumes from single edges. Longest waiting
+time of a due response: 119 us.
 
-### 10.4 Fehlersuche Lastbetrieb (2026-10-13/14)
+### 10.4 Debugging the workload (2026-10-13/14)
 
-**Symptom:** in ~86-101 von 200 Slots Fremdzustellungen und Luecken,
-Schwerpunkt im Bereich `1000`/`1110`.
+**Symptom:** misdeliveries and gaps in ~86-101 of 200 slots, focused
+around `1000`/`1110`.
 
-**Ursache:** Bitverlust auf **Quell-Link D3** (Quelle GP14-17 <->
-`1000` GP14-17), vermutlich falsche READY-Quittung an der Quelle ->
-stiller Verlust eines Bits.
+**Cause:** bit loss on **source link D3** (source GP14-17 <-> `1000`
+GP14-17), probably a wrong READY acknowledgement at the source ->
+silent loss of one bit.
 
-**Belege:**
-- Bitversatz-Signaturen: Jedes Fremdwort war eine Anfrage an `1000`,
-  verschoben um 1 Bit an `1000`, 3 an `1100`, 4 an `1010`/`1001`,
-  5 an `1110`/`1101`, 6 an `1011` -- genau die Reihe, die ein
-  verlorenes Bit auf der Kante Quelle -> `1000` erzeugt.
-- Jeder Lauf mit `1000` als Ziel war gestoert, jeder ohne sauber.
-- Lauf, in dem `1000` nur weiterleitet: ~782k Fremdzustellungen bei
-  `1000`, obwohl dort nichts lokal zuzustellen war.
-- Rotationstest (`CUBE_WL_ROT=3`): Die Last auf D3 stieg von 1 auf 7
-  der 14 Ziele, die baugleiche Kante D0 -> `0001` trug weniger. Der
-  Bitverlust blieb trotzdem nur an `1000`. Er wanderte also nicht mit
-  dem Verkehrsmuster, sondern hing an der Kante.
-- Abstufung nach gleichzeitig aktiven Quell-Links: D3 allein, mit
-  einem oder mit zwei weiteren Links sauber. Erst mit allen vier
-  Links traten Fehler auf (wenige, ab 140k/s), mit Verkehr in der
-  oberen Haelfte viele (25-127 von 200).
-- Der Knotentest von `1000` (lueckenloser Strom, ein Link) war sauber.
-- Ein frueher Verdacht auf `1110` ("kippt zuerst") war ein Artefakt
-  der Boot-Versaetze.
+**Evidence:**
+- Bit shift signatures: every stray word was a request to `1000`,
+  shifted by 1 bit at `1000`, 3 at `1100`, 4 at `1010`/`1001`, 5 at
+  `1110`/`1101`, 6 at `1011` -- exactly the series a lost bit on the
+  edge source -> `1000` produces.
+- Every run with `1000` as a target was disturbed, every run without it
+  clean.
+- A run in which `1000` only forwards: ~782k misdeliveries at `1000`,
+  although there was nothing to deliver locally there.
+- Rotation test (`CUBE_WL_ROT=3`): the load on D3 rose from 1 to 7 of
+  the 14 targets, the identical edge D0 -> `0001` carried less. The
+  bit loss still stayed only at `1000`. So it did not move with the
+  traffic pattern but was tied to the edge.
+- Grading by simultaneously active source links: D3 alone, with one or
+  with two more links clean. Errors only appeared with all four links
+  (few, from 140k/s), many with traffic in the upper half (25-127 of
+  200).
+- The node test of `1000` (gapless stream, one link) was clean.
+- An early suspicion of `1110` ("fails first") was an artefact of the
+  boot offsets.
 
-**Abhilfe:**
-- `1000` getauscht -> weiterhin 144/200 gestoert.
-- D3-Kabel **und** Quell-Pico getauscht -> 0/200.
+**Remedy:**
+- `1000` replaced -> still 144/200 disturbed.
+- D3 cable **and** source Pico replaced -> 0/200.
 
-Beides wurde gleichzeitig getauscht und laesst sich nicht mehr
-trennen. Wahrscheinlich war es die alte Quelle: Sie hatte schon
-frueher einen sporadischen Deadlock auf Link `0000 -> 0001`.
+Both were replaced at the same time and can no longer be told apart.
+Probably it was the old source: it had already had a sporadic deadlock
+on link `0000 -> 0001` earlier.
 
-**Verworfene Erklaerungen:**
-- Hub-Topologie -- die Ports waren unveraendert.
-- Entprellen -- die Treiber sind stark genug fuer 10 cm Kabel.
-- Statischer Pinfehler -- Einzelpfad- und Knotentest hatten jeden Pin
-  unter Volllast fehlerfrei bedient. Der Fehler trat nur bei
-  gleichzeitiger Aktivitaet im uebrigen Wuerfel auf.
+**Rejected explanations:**
+- Hub topology -- the ports were unchanged.
+- Debouncing -- the drivers are strong enough for 10 cm cables.
+- Static pin fault -- the single-path and node tests had served every
+  pin under full load without error. The error only appeared with
+  simultaneous activity in the rest of the cube.
 
-### 10.5 Langzeittest (`messungen/langzeit-20261014-182405`)
+### 10.5 Long-run test (`measurements/langzeit-20261014-182405`)
 
-Laufzeit 15 h 20 min vom 14. auf den 15.10.2026. Lastbetrieb
-mit allen Laststufen und beiden Routings, Reset alle 30 min.
+Run time 15 h 20 min from 14 to 15 Oct 2026. Workload with all load
+levels and both routings, reset every 30 min.
 
 | | |
 |---|---:|
-| Slots | 27 452, davon 11 fehlerhaft (99,960 % fehlerfrei) |
-| Transaktionen | 3 495 840 898 korrekt beantwortet |
-| Pakete | 6 991 681 810 gesendet, 14 verfaelscht (alles Anfragen), Paketfehlerrate 2,0e-9 |
-| Daten ueber die Board-Links | 55,93 GB (je Transaktion 4 Hops x 4 Byte), davon 56 Byte verfaelscht |
-| Nutzdaten (24 Bit je Paket) | 20,98 GB, davon 42 Byte verfaelscht |
-| Selbstheilung | 11 von 11 -- jeder Fehlerslot war Einzelfall, kein Reset noetig |
-| Resets | 28 planmaessig, 1 Start, 1 wegen USB-Trennung von 0111 |
-| Durchsatz Median | e-cube 102 800/s, ausgeglichen 138 000/s (stabil ueber die Nacht) |
-| laengste Wartezeit | 199 us |
+| slots | 27 452, of which 11 faulty (99.960 % error-free) |
+| transactions | 3 495 840 898 answered correctly |
+| packets | 6 991 681 810 sent, 14 corrupted (all requests), packet error rate 2.0e-9 |
+| data over the board links | 55.93 GB (per transaction 4 hops x 4 bytes), of which 56 bytes corrupted |
+| payload (24 bits per packet) | 20.98 GB, of which 42 bytes corrupted |
+| self-healing | 11 of 11 -- every faulty slot was an isolated case, no reset needed |
+| resets | 28 scheduled, 1 start, 1 because of a USB disconnect of 0111 |
+| throughput median | e-cube 102 800/s, balanced 138 000/s (stable over the night) |
+| longest waiting time | 199 us |
 
-**Alle 11 Fehler** traten bei **e-cube ab 100k/s** auf, also in
-Saettigung. Im ausgeglichenen Routing gab es keinen, ebenso bei
-e-cube unter 100k/s.
+**All 11 errors** occurred with **e-cube from 100k/s**, i.e. in
+saturation. There were none in balanced routing, nor with e-cube below
+100k/s.
 
-| Ereignisse | Kante (letzter Hop, Dimension D3) | Befund |
+| Events | Edge (last hop, dimension D3) | Finding |
 |---:|---|---|
-| 10 | `0100 -> 1100` | 1-2 Anfragen an 1100 fehlen (13 insgesamt); Fremdpakete bei 1100, 1101, 1110 und an der Senke sind um Bits verschobene Anfragen an 1100 |
-| 1 | `0011 -> 1011` | eine Anfrage an 1011 fehlt |
+| 10 | `0100 -> 1100` | 1-2 requests to 1100 missing (13 in total); stray packets at 1100, 1101, 1110 and at the sink are requests to 1100 shifted by bits |
+| 1 | `0011 -> 1011` | one request to 1011 missing |
 
-Beide Kanten sind Router-Ausgaenge (fester 4-Takt-Strobe ohne
-Quittung je Bit) in den D3-Eingang. Im ausgeglichenen Routing
-fuehren genau diese Kanten keine Anfragen, das erklaert dort die
-Fehlerfreiheit. Eine Anfrage, die vor dem Router von 1100 verrutscht,
-landet bei 1100 selbst oder bei seinen Nachfolgern -- genau so ist
-es beobachtet. Auf 0100 selbst (Anfragen an 0100) und auf seinen
-anderen Ausgaengen trat nichts auf.
+Both edges are router outputs (fixed 4-cycle strobe without per-bit
+acknowledgement) into the D3 input. In balanced routing exactly these
+edges carry no requests, which explains the absence of errors there. A
+request that slips before the router of 1100 ends up at 1100 itself or
+at its successors -- exactly as observed. Nothing happened on 0100
+itself (requests to 0100) or on its other outputs.
 
-Fehlerrate auf `0100 -> 1100`: 10 Ereignisse bei 113 Mio. Paketen
-(3,6e9 Bit), also ~2,8e-9 je Bit. Auf `0011 -> 1011`: 1 Ereignis bei
-113 Mio. Paketen. Ueber alle Links gemittelt (4,5e11 Bit): ~2,5e-11.
-Die "verlorenen Antworten" (2) sind keine: Es sind verfaelschte
-Anfragen, die an der Senke als Antwort gezaehlt wurden.
+Error rate on `0100 -> 1100`: 10 events in 113 million packets
+(3.6e9 bits), i.e. ~2.8e-9 per bit. On `0011 -> 1011`: 1 event in
+113 million packets. Averaged over all links (4.5e11 bits): ~2.5e-11.
+The "lost responses" (2) are none: they are corrupted requests that
+were counted as responses at the sink.
 
-Die Rahmung erholt sich innerhalb des Slots: SELECT und READY je
-Paket begrenzen einen Bitschlupf auf 1-2 Pakete. Das Neuaufsetzen am
-Slotanfang war nicht noetig.
+The framing recovers within the slot: SELECT and READY per packet limit
+a bit slip to 1-2 packets. The rearm at the start of the slot was not
+needed.
 
-**Uhrdrift:** gemessene Drift aller Boards zwischen -2,0 und
-+2,5 ppm, weit unter den angenommenen 100 ppm. Die Versatzspanne
-waechst um ~4 ms je 30 min (Start ~35 ms, Spitzen bis 46,8 ms).
-Bis zur Grenze von 75 ms reicht das fuer mehr als 3 h; Epochen von
-1-2 h waeren unkritisch.
+**Clock drift:** measured drift of all boards between -2.0 and
++2.5 ppm, far below the assumed 100 ppm. The skew span grows by ~4 ms
+per 30 min (start ~35 ms, peaks up to 46.8 ms). That is enough for
+more than 3 h until the limit of 75 ms; epochs of 1-2 h would be
+uncritical.
 
-**USB:** 0011 musste nach jedem Reset einmal neu verbunden werden
-(ModemManager war noch aktiv), 0111 trennte sich einmal um 05:36.
-Beides hat das Programm ohne Messverlust abgefangen.
+**USB:** 0011 had to be reconnected once after every reset
+(ModemManager was still active), 0111 disconnected once at 05:36. The
+program caught both without losing measurements.
 
 ---
 
-## 11. Offene Punkte
+## 11. Open points
 
-- [ ] Alten Quell-Pico (vermerkt in `tools/boards.ausgemustert`) an einem Testplatz pruefen,
-      um Board und Kabel als Ursache zu trennen.
-- [ ] Eingangsstufe entkoppeln (Token nach dem Empfang abgeben statt
-      danach), um die ~75k/s-Grenze je Knoten anzuheben -- scheitert
-      bisher am Instruktionsbudget von PIO0.
-- [ ] Fehlererkennung im Paket (z.B. Paritaet/Kennung) und
-      Neusynchronisation der Rahmung ohne Slotwechsel.
-- [x] Alten Kantendurchlauf und die Zwei-Board-Vorstufen entfernt
-      (2026-10-15). Die Sicherung des Stands davor liegt ausserhalb des
-      Projekts.
-- [x] Code-Ueberarbeitung, Teil 1 (2026-10-22): je Modus eine Datei,
-      Hardware-Schicht je Firmware, gemeinsamer Zeitplan (`slot.h`) und
-      Berichtsuebergabe (`bericht.h`). Baut ohne Warnung mit `-Wall
+- [ ] Check the old source Pico (noted in `tools/boards.retired`) on a
+      test bench, to tell board and cable apart as the cause.
+- [ ] Decouple the input stage (hand the token on after reception
+      instead of after forwarding), to raise the ~75k/s limit per node
+      -- so far fails on the instruction budget of PIO0.
+- [ ] Error detection in the packet (e.g. parity/marker) and
+      resynchronisation of the framing without a slot change.
+- [x] Removed the old edge run and the two-board prototypes
+      (2026-10-15). The backup of the state before is kept outside the
+      project.
+- [x] Code rework, part 1 (2026-10-22): one file per mode, a hardware
+      layer per firmware, a common schedule (`slot.h`) and report
+      handover (`report.h`). Builds without warnings with `-Wall
       -Wextra`.
-- [ ] Knotentest, Einzeleingang mit 0 % lokal und Einspeisen: Der
-      Durchsatz springt von Slot zu Slot zwischen zwei stabilen Werten
-      (Werkzeug: ~101 400 oder ~89 700 Pakete/s), unabhaengig von der
-      Firmware-Version (alte und neue Firmware am 2026-10-22 verglichen,
-      ebenso schon in den Laeufen vom 13.10.). Vermutlich rastet die
-      Reihenfolge von Einspeiser und Eingangsstufe im Token-Ring in einer
-      von zwei Phasen ein. Ungeklaert.
-- [x] Sammelflashen: 0010 scheiterte regelmaessig. Ursache war der
-      Start-Reset der zuerst geflashten Quelle (8.4). Flash-Wege in
-      `tools/firmware.py` vereinheitlicht (2026-10-22).
-- [ ] Seltene Bitschlupfe auf Router-Kanten in D3 (`0100 -> 1100`,
-      `0011 -> 1011`, ~1e-9, nur in Saettigung) eingrenzen, siehe 10.5.
-- [x] Langzeitlauf mit periodischem Reset: `tools/langzeit.py` (8.6).
-- [ ] Startversatz der Knoten (~33 ms) in der Quelle ausgleichen, damit
-      das START-Fenster wieder voll als Driftreserve zur Verfuegung steht.
+- [ ] Node test, single input with 0 % local and injection: the
+      throughput jumps from slot to slot between two stable values
+      (tool: ~101 400 or ~89 700 packets/s), independent of the
+      firmware version (old and new firmware compared on 2026-10-22,
+      likewise already in the runs of 13 Oct). Probably the order of
+      injector and input stage in the token ring locks into one of two
+      phases. Unexplained.
+- [x] Flashing all boards: 0010 failed regularly. The cause was the
+      start reset of the source flashed first (8.4). Flashing paths
+      unified in `tools/firmware.py` (2026-10-22).
+- [ ] Narrow down rare bit slips on router edges in D3
+      (`0100 -> 1100`, `0011 -> 1011`, ~1e-9, only in saturation), see
+      10.5.
+- [x] Long run with periodic reset: `tools/longrun.py` (8.6).
+- [x] Code, tools and documentation translated to English (2026-10-28);
+      the German state is kept as the tag `german-final`, old logs stay
+      readable (section 1, conventions).
+- [ ] Compensate the start offset of the nodes (~33 ms) in the source,
+      so that the START window is fully available as drift reserve
+      again.
 
 ---
 
-## 12. Planung: naechste Benchmarks
+## 12. Planning: next benchmarks
 
-Stand der Planung: 2026-10-14. Ziel sind zwei Arten von Benchmarks:
-ein **realistischer Workload** mit echter Rechenarbeit und ein
-**Cleanroom-Test** auf reinen Maximaldurchsatz. Beide sollen auf der
-heutigen PIO-Architektur und auf alternativen Umsetzungen laufen.
+State of planning: 2026-10-14. The goal is two kinds of benchmarks: a
+**realistic workload** with real computation and a **cleanroom test**
+for pure maximum throughput. Both should run on today's PIO
+architecture and on alternative implementations.
 
-### 12.1 Grundlagen fuer alle Vorhaben
+### 12.1 Foundations for all plans
 
-**Transportschicht abtrennen.** Das Netz kommt hinter eine kleine
-Schnittstelle:
+**Separate the transport layer.** The network goes behind a small
+interface:
 
 ```c
 void     net_init(void);
-void     net_rearm(void);                 /* Slotanfang */
-bool     net_send(uint dim, uint32_t w);  /* false = voll */
-bool     net_recv(uint32_t *w, uint *in); /* false = leer */
+void     net_rearm(void);                 /* start of slot */
+bool     net_send(uint dim, uint32_t w);  /* false = full */
+bool     net_recv(uint32_t *w, uint *in); /* false = empty */
 ```
 
-Darauf laufen alle Tests unveraendert (Einzelpfad, Lastbetrieb,
-Hashing, Cleanroom). Darunter wird nur die Umsetzung getauscht: PIO,
-CPU-Bitbanging, UART, SPI, I2C. Slotplan, RUN-Synchronisation,
-dreifache Buchfuehrung und Auswertung bleiben identisch -- erst das
-macht die Varianten vergleichbar, und jede neue kostet nur die
-Transportschicht.
+All tests run on top of it unchanged (single path, workload, hashing,
+cleanroom). Underneath only the implementation is swapped: PIO, CPU bit
+banging, UART, SPI, I2C. Slot plan, RUN synchronisation, triple
+bookkeeping and analysis stay identical -- only that makes the variants
+comparable, and each new one only costs the transport layer.
 
-**Versionierung.** Git ist seit 2026-10-22 eingerichtet (ohne Messdaten
-und geraetespezifische Dateien, siehe `.gitignore`). Jede Firmware
-schreibt Commit und Testmodus-Optionen als Zeile `VERSION` in ihr
-Protokoll (7.1), damit jede Messung einem Stand des Codes zugeordnet
-werden kann.
+**Versioning.** Git has been set up since 2026-10-22 (without
+measurement data and device-specific files, see `.gitignore`). Every
+firmware writes commit and test mode options as a `VERSION` line into
+its log (7.1), so that every measurement can be assigned to a state of
+the code.
 
-**Uhrabgleich ueber eine SYNC-Leitung.** Ende-zu-Ende-Latenz ist bisher
-nicht messbar, weil die Boot-Versaetze im Millisekundenbereich liegen
-(siehe 9.3). Abhilfe: eine zusaetzliche Leitung von der Quelle an alle
-Knoten. Jeder stempelt die Flanke per Interrupt und kennt danach seinen
-Versatz auf etwa 1 us. Kandidaten sind GP0/GP1, weil die
-UART-Ausgabe nicht genutzt wird (`CUBE_LOG_UART=OFF`). Damit werden
-Latenzperzentile (p50/p99/p99.9) moeglich.
+**Clock alignment over a SYNC line.** End-to-end latency cannot be
+measured so far, because the boot offsets are in the millisecond range
+(see 9.3). Remedy: an additional line from the source to all nodes.
+Each one time-stamps the edge by interrupt and then knows its offset to
+about 1 us. Candidates are GP0/GP1, because the UART output is not used
+(`CUBE_LOG_UART=OFF`). This makes latency percentiles (p50/p99/p99.9)
+possible.
 
-### 12.2 Realistischer Workload: ganzzahliges Hashing
+### 12.2 Realistic workload: integer hashing
 
-Die zufaellige Bearbeitungszeit wird durch echte Rechenarbeit ersetzt.
+The random processing time is replaced by real computation.
 
-- **Hashfunktion:** Murmur3 oder xxHash32. Der RP2040 multipliziert
-  32 Bit in einem Takt, beide sind dort billig. SHA-256 waere auf dem
-  M0+ sehr teuer -- hoechstens als eigene Laststufe.
-- **Steuerbare Arbeit:** Die Anfrage traegt Schluessel und
-  Iterationszahl k, der Knoten hasht k-mal. Die Verteilung von k ist
-  der Workload:
-  - konstant
+- **Hash function:** Murmur3 or xxHash32. The RP2040 multiplies 32 bits
+  in one cycle, both are cheap there. SHA-256 would be very expensive
+  on the M0+ -- at most as a load level of its own.
+- **Controllable work:** the request carries a key and an iteration
+  count k, the node hashes k times. The distribution of k is the
+  workload:
+  - constant
   - bimodal
-  - Pareto (heavy tail: wenige sehr lange Auftraege)
-  - Proof-of-Work (Nonce suchen): ergibt von selbst eine geometrisch
-    verteilte Bearbeitungszeit
-- **Nutzlast reicht nicht:** Neben Adresse und Nummer bleiben 24 Bit.
-  Auswege:
-  - Hash auf 8-12 Bit kuerzen
-  - Nummer verkleinern
-  - mehrteilige Nachrichten. Das geht, weil deterministisches Routing
-    die Reihenfolge je Strom erhaelt; die Senke setzt je Absender
-    zusammen.
-- **Pruefung:** Rechnet die Senke jeden Hash nach, traegt sie die
-  ganze Rechenlast und wird zum Engpass. Deshalb stichprobenartig
-  (z.B. jede 64. Antwort) oder offline pruefen.
-- **Wer rechnet:** Blockiert Kern 0 beim Rechnen, laeuft die RX-FIFO
-  des Routers voll und der Rueckstau geht ins Netz. Das ist
-  realistisch, muss aber bewusst entschieden werden. Alternative:
-  auf Kern 1 rechnen.
-- **Code im RAM:** Hash- und Transportcode mit `__not_in_flash_func`,
-  sonst verfaelschen XIP-Cache-Fehlgriffe die Zeiten.
+  - Pareto (heavy tail: a few very long jobs)
+  - proof of work (searching a nonce): gives a geometrically
+    distributed processing time by itself
+- **The payload is not enough:** next to address and number 24 bits
+  remain. Ways out:
+  - shorten the hash to 8-12 bits
+  - shrink the number
+  - multi-part messages. That works because deterministic routing
+    preserves the order per stream; the sink reassembles per sender.
+- **Checking:** if the sink recomputes every hash, it carries the whole
+  computing load and becomes the bottleneck. So check by sampling
+  (e.g. every 64th response) or offline.
+- **Who computes:** if core 0 blocks while computing, the router's RX
+  FIFO fills up and the backpressure goes into the network. That is
+  realistic but has to be a deliberate decision. Alternative: compute
+  on core 1.
+- **Code in RAM:** hash and transport code with `__not_in_flash_func`,
+  otherwise XIP cache misses distort the timings.
 
-**Vergleich mit einem Einzelboard -- Mindestgranularitaet.** Ein Pico
-mit zwei Kernen schafft 2/t Auftraege je Sekunde, wenn ein Auftrag
-t dauert. Der Wuerfel schafft hoechstens min(139k/s, 14/t).
+**Comparison with a single board -- minimum granularity.** A Pico with
+two cores manages 2/t jobs per second if a job takes t. The cube
+manages at most min(139k/s, 14/t).
 
-| Arbeit je Auftrag t | Einzelboard | Wuerfel        | Gewinner              |
-|---------------------|-------------|----------------|-----------------------|
-| < ~14 us            | 2/t         | Netz begrenzt  | Einzelboard           |
-| ~14-100 us          | 2/t         | 139k/s         | Wuerfel, wachsend     |
-| >> 100 us           | 2/t         | 14/t           | Wuerfel, Faktor -> 7  |
+| Work per job t      | single board | cube           | winner                |
+|---------------------|--------------|----------------|-----------------------|
+| < ~14 us            | 2/t          | network-bound  | single board          |
+| ~14-100 us          | 2/t          | 139k/s         | cube, growing         |
+| >> 100 us           | 2/t          | 14/t           | cube, factor -> 7     |
 
-Ab etwa 1800 Takten je Auftrag lohnt sich der Wuerfel. Zu messen:
-Speedup ueber t, und starke Skalierung mit 2, 4, 8, 14 Arbeitsknoten.
-Die Quelle muss die Anfragen dabei schnell genug erzeugen koennen.
+From about 1800 cycles per job the cube pays off. To be measured:
+speedup over t, and strong scaling with 2, 4, 8, 14 worker nodes. The
+source must be able to generate the requests fast enough.
 
-### 12.3 Cleanroom: Maximaldurchsatz
+### 12.3 Cleanroom: maximum throughput
 
-- **Definition nach RFC 2544:** hoechste Rate ohne Verlust, per
-  binaerer Suche statt fester Laststufen.
-- **CPU herausnehmen:** Pakete per DMA aus einem vorberechneten Puffer
-  in die TX-FIFOs, an der Senke per DMA in einen Ringpuffer. So wird
-  das Netz gemessen, nicht die CPU.
-- **Verkehrsmuster** nach Dally & Towles:
-  - gleichverteilt
-  - Hotspot
-  - Permutationen
-  - Nachbarn
+- **Definition according to RFC 2544:** highest rate without loss, by
+  binary search instead of fixed load levels.
+- **Take the CPU out:** packets by DMA from a precomputed buffer into
+  the TX FIFOs, at the sink by DMA into a ring buffer. So the network is
+  measured, not the CPU.
+- **Traffic patterns** after Dally & Towles:
+  - uniform
+  - hotspot
+  - permutations
+  - neighbours
 
-  Im gerichteten Wuerfel anpassen, weil nur Ziele erreichbar sind,
-  deren Adresse die eigenen Bits enthaelt.
-- **Kurven je Muster:** angebotene gegen getragene Last, Latenz gegen
-  Last.
-- **Engpaesse getrennt ausweisen:** Linkkapazitaet,
-  Knotenkapazitaet, Bisektionsbandbreite.
-- **Erwartung:** Ein Transitknoten braucht ~25 Takte je Bit fuer den
-  Empfang und ~25 fuer die Weitergabe ueber den internen Link,
-  nacheinander. Das ergibt die ~75k/s. Ein Hardware-UART (~7,8 MBaud)
-  kaeme rechnerisch auf ~190k Pakete/s je Link, ein SPI-Slave
-  (~10 MHz) noch hoeher.
+  Adapt them to the directed cube, because only targets whose address
+  contains the own bits are reachable.
+- **Curves per pattern:** offered versus carried load, latency versus
+  load.
+- **Show bottlenecks separately:** link capacity, node capacity,
+  bisection bandwidth.
+- **Expectation:** a transit node needs ~25 cycles per bit for
+  reception and ~25 for forwarding over the internal link, one after
+  the other. That gives the ~75k/s. A hardware UART (~7.8 MBaud) would
+  arithmetically reach ~190k packets/s per link, an SPI slave
+  (~10 MHz) more still.
 
-  PIO gewinnt hier vermutlich nicht, seine Staerken liegen woanders:
-  - Routing ganz ohne CPU
-  - freie Pinwahl
-  - beliebig viele Links
+  PIO probably does not win here; its strengths lie elsewhere:
+  - routing entirely without CPU
+  - free choice of pins
+  - any number of links
 
-  Bekannte Hebel fuer die PIO-Variante:
-  - Empfang und Weitergabe entkoppeln (doppelt puffern)
-  - Zwei-Phasen- statt Vier-Phasen-Handshake (jede Flanke zaehlt,
-    halbiert die Rundlaeufe)
-  - mehrere Datenleitungen je Link
+  Known levers for the PIO variant:
+  - decouple reception and forwarding (double buffering)
+  - two-phase instead of four-phase handshake (every edge counts,
+    halves the round trips)
+  - several data lines per link
 
-### 12.4 Vergleich: CPU-Umsetzung ohne PIO
+### 12.4 Comparison: CPU implementation without PIO
 
-- Ein Interrupt je Bit ist chancenlos: Allein der Eintritt kostet mit
-  SDK-Overhead 50-100 Takte. Realistisch ist ein Kern 1, der die Pins
-  in einer Schleife abfragt, und Kern 0 fuer die Anwendung.
-- **Falle: Der Router-Ausgang strobt nur 4 Takte (32 ns) ohne Quittung
-  je Bit.** Das tastet keine Polling-Schleife zuverlaessig ab. Ein
-  gemischtes Netz (CPU-Knoten empfaengt vom PIO-Router) geht deshalb
-  nicht ohne Weiteres. Entweder bekommt die CPU-Variante auf allen
-  Links den verriegelten Handshake, oder der Vergleich laeuft bei
-  groesserem `LINK_CLKDIV`.
-- Bewertungsrahmen: das **LogP-Modell**.
-  - L: Latenz
-  - o: CPU-Overhead je Nachricht
-  - g: Mindestabstand zwischen Nachrichten
-  - P: Anzahl Prozessoren
+- One interrupt per bit has no chance: the entry alone costs 50-100
+  cycles with SDK overhead. Realistic is a core 1 polling the pins in a
+  loop, and core 0 for the application.
+- **Trap: the router output only strobes for 4 cycles (32 ns) without
+  per-bit acknowledgement.** No polling loop samples that reliably. A
+  mixed network (CPU node receives from a PIO router) therefore does
+  not work without further ado. Either the CPU variant gets the
+  interlocked handshake on all links, or the comparison runs at a
+  larger `LINK_CLKDIV`.
+- Evaluation framework: the **LogP model**.
+  - L: latency
+  - o: CPU overhead per message
+  - g: minimum gap between messages
+  - P: number of processors
 
-  PIO senkt vor allem o -- genau diesen Unterschied soll der
-  Vergleich zeigen.
+  PIO lowers above all o -- exactly this difference the comparison
+  should show.
 
-### 12.5 Nachbau auf UART, SPI und I2C
+### 12.5 Rebuild on UART, SPI and I2C
 
-Je zwei Hardware-Instanzen pro Schnittstelle, weitere ueber PIO.
+Two hardware instances per interface each, more through PIO.
 
-- **UART passt am besten.** Unsere Kanten sind gerichtet, eine
-  UART-Instanz bedient also zugleich einen Eingang (RX) und einen
-  Ausgang (TX). Jeder Knoten hat genau vier Kanten. Zwei
-  Hardware-UARTs decken damit 2 Eingaenge + 2 Ausgaenge ab; Knoten mit
-  3 Eingaengen oder 3 Ausgaengen brauchen eine PIO-UART. RTS/CTS
-  entspricht READY. Bonus: UART synchronisiert je Byte neu, ein
-  verlorenes Bit zerstoert die Rahmung nicht dauerhaft.
-- **SPI:** Ein Master mit mehreren CS-Leitungen ist praktisch unser
-  Transit-Ausgang (geteiltes DATA/STROBE plus SELECT). Mehrere
-  Eingaenge an einen Slave gehen aber nicht, weil mehrere Master auf
-  einem Bus kollidieren -- jeder Eingang braucht eine eigene
-  Slave-Instanz. Eigenheiten des RP2040-Slaves:
-  - Takt hoechstens etwa clk_peri/12
-  - bei CPHA=0 muss CS je Frame wechseln
-- **I2C** ist ein Gegenentwurf: Bus mit Adressierung und Arbitrierung
-  statt Punkt-zu-Punkt, hoechstens 1 MHz, Flusskontrolle durch
-  Clock-Stretching. Gut fuer den Vergleich "Bus gegen
-  Punkt-zu-Punkt", beim Durchsatz um Groessenordnungen darunter.
-- **Falle Verkabelung:** Die Hardware-Funktionen liegen auf festen
-  Pins, Ein- und Ausgang derselben Funktion auf verschiedenen (z.B.
-  UART0 TX auf GP0/12/16/28, RX auf GP1/13/17/29). Die Quell- und
-  Eingangsbloecke sind heute pin-gleich verdrahtet (GP14 <-> GP14),
-  das passt dazu nicht. Vorher eine Belegung planen, die moeglichst
-  viele Varianten mit denselben Kabeln abdeckt, statt fuer jede neu
-  zu stecken.
+- **UART fits best.** Our edges are directed, so one UART instance
+  serves an input (RX) and an output (TX) at the same time. Every node
+  has exactly four edges. Two hardware UARTs thus cover 2 inputs +
+  2 outputs; nodes with 3 inputs or 3 outputs need a PIO UART. RTS/CTS
+  corresponds to READY. Bonus: UART resynchronises per byte, a lost bit
+  does not destroy the framing permanently.
+- **SPI:** a master with several CS lines is practically our transit
+  output (shared DATA/STROBE plus SELECT). Several inputs to one slave
+  do not work, though, because several masters on one bus collide --
+  every input needs its own slave instance. Peculiarities of the
+  RP2040 slave:
+  - clock at most about clk_peri/12
+  - with CPHA=0, CS has to toggle per frame
+- **I2C** is a counter-design: a bus with addressing and arbitration
+  instead of point to point, at most 1 MHz, flow control by clock
+  stretching. Good for the comparison "bus versus point to point",
+  orders of magnitude below in throughput.
+- **Wiring trap:** the hardware functions sit on fixed pins, input and
+  output of the same function on different ones (e.g. UART0 TX on
+  GP0/12/16/28, RX on GP1/13/17/29). The source and input blocks are
+  wired pin to same pin today (GP14 <-> GP14), which does not fit.
+  Plan an assignment first that covers as many variants as possible
+  with the same cables, instead of replugging for each.
 
-### 12.6 Weitere Messungen
+### 12.6 Further measurements
 
-- **Bitfehlerraten-Test (BERT) je Link** mit PRBS-Mustern
-  (PRBS7/PRBS31). Null Fehler in N Bit heisst nach der Dreierregel
-  BER < 3/N bei 95 % Konfidenz -- aus "lief sauber" wird eine
-  belastbare Zahl. Die Erfahrung mit Quell-Link D3 (10.4) zeigt, wie
-  noetig das ist.
-- **Reserve ausloten:** Systemtakt, Strobe-Breite oder `LINK_CLKDIV`
-  verschieben, bis Fehler auftreten. Dann ist bekannt, wie weit der
-  Betriebspunkt von der Grenze entfernt ist.
-- **Energie je Transaktion:** INA219 je Board oder Strommessung in der
-  Versorgung. Zweite Vergleichsachse fuer PIO, CPU und
-  Hardware-Schnittstellen.
+- **Bit error rate test (BERT) per link** with PRBS patterns
+  (PRBS7/PRBS31). Zero errors in N bits means by the rule of three
+  BER < 3/N at 95 % confidence -- "ran clean" becomes a solid number.
+  The experience with source link D3 (10.4) shows how necessary that
+  is.
+- **Explore the margin:** shift the system clock, strobe width or
+  `LINK_CLKDIV` until errors appear. Then it is known how far the
+  operating point is from the limit.
+- **Energy per transaction:** INA219 per board or current measurement
+  in the supply. A second axis of comparison for PIO, CPU and hardware
+  interfaces.
 
-### 12.7 Messmethodik
+### 12.7 Measurement methodology
 
-- Offener Lastgenerator (Poisson, wie jetzt) und geschlossener
-  (N offene Anfragen) sind verschiedene Experimente -- immer angeben,
-  welcher lief.
-- Latenz ab dem **geplanten** Sendezeitpunkt messen, sonst verfaelscht
-  Coordinated Omission das Ergebnis. `rueckstand_us` ist dafuer schon
-  der Ansatz.
-- Mehrere Durchlaeufe, Ergebnisse mit Konfidenzintervall.
-- Perzentile statt Mittelwerte fuer Latenz.
+- An open load generator (Poisson, as now) and a closed one (N open
+  requests) are different experiments -- always state which one ran.
+- Measure latency from the **scheduled** send time, otherwise
+  coordinated omission distorts the result. `backlog_us` is already the
+  starting point for that.
+- Several passes, results with a confidence interval.
+- Percentiles instead of means for latency.
 
-### 12.8 Literatur und bestehende Methodik
+### 12.8 Literature and existing methodology
 
-| Quelle | Wofuer |
-|--------|--------|
-| Dally & Towles, *Principles and Practices of Interconnection Networks* | Leistungsbewertung von Verbindungsnetzen: Verkehrsmuster, Warm-up und Drain, Lastkurven |
-| RFC 2544 / RFC 2889 | Benchmark-Methodik fuer Netzgeraete: Durchsatz ohne Verlust, Back-to-Back-Bursts, Head-of-Line-Blockierung (2889) |
-| OSU Micro-Benchmarks (MPI) | Ping-Pong-Latenz, Bandbreite, Nachrichtenrate, All-to-All |
-| Culler et al., LogP / LogGP | Overhead, Abstand und Latenz getrennt bewerten |
-| Amdahl / Gustafson | Vergleich mit dem Einzelboard, Skalierung |
-| Dean & Barroso, *The Tail at Scale* | warum p99 wichtiger ist als der Mittelwert |
+| Source | What for |
+|--------|----------|
+| Dally & Towles, *Principles and Practices of Interconnection Networks* | performance evaluation of interconnection networks: traffic patterns, warm-up and drain, load curves |
+| RFC 2544 / RFC 2889 | benchmark methodology for network devices: throughput without loss, back-to-back bursts, head-of-line blocking (2889) |
+| OSU Micro-Benchmarks (MPI) | ping-pong latency, bandwidth, message rate, all-to-all |
+| Culler et al., LogP / LogGP | evaluate overhead, gap and latency separately |
+| Amdahl / Gustafson | comparison with the single board, scaling |
+| Dean & Barroso, *The Tail at Scale* | why p99 matters more than the mean |
 
-### 12.9 Reihenfolge
+### 12.9 Order
 
-1. [ ] Transportschicht abtrennen (12.1)
-2. [x] Git einrichten, Commit-Hash und Build-Optionen in die Protokolle
-       (2026-10-22, Zeile `VERSION`)
-3. [ ] SYNC-Leitung und Uhrabgleich (12.1)
-4. [ ] Hashing-Workload und Einzelboard-Vergleich (12.2) -- ohne
-       Hardware-Umbau
-5. [ ] Cleanroom mit DMA auf PIO (12.3)
-6. [ ] CPU-Umsetzung (12.4)
-7. [ ] UART, SPI, I2C (12.5) -- zuletzt, weil nur sie neue
-       Verkabelung brauchen
+1. [ ] Separate the transport layer (12.1)
+2. [x] Set up git, commit hash and build options in the logs
+       (2026-10-22, `VERSION` line)
+3. [ ] SYNC line and clock alignment (12.1)
+4. [ ] Hashing workload and single-board comparison (12.2) -- without
+       hardware changes
+5. [ ] Cleanroom with DMA on PIO (12.3)
+6. [ ] CPU implementation (12.4)
+7. [ ] UART, SPI, I2C (12.5) -- last, because only they need new
+       wiring
