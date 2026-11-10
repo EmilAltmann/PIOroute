@@ -18,7 +18,15 @@ Flash
 -----
 picotool NEVER writes to the flash. An aborted "picotool load" used to
 leave half images behind, with which boards no longer got as far as
-USB. Per board:
+USB.
+
+Before anything is flashed, tools/ports.map is checked against reality:
+for every board running firmware, the USB port can be read from its
+serial number. If a single entry does not match (e.g. after swapping
+USB cables), nothing is flashed -- otherwise a BOOTSEL drive would be
+attributed to the wrong board, and the wrong image would land on it.
+
+Per board:
 
   1. Identify the board: by its flash serial number (tools/boards.map),
      while firmware is running. The USB product name has to match the
@@ -27,7 +35,9 @@ USB. Per board:
      1200 baud -- the Pico SDK then starts the boot ROM. This hits
      exactly this board, because it goes through its own port;
      picotool ("reboot -u -f") only if that does not work. If the board
-     is already in BOOTSEL mode, this step is skipped.
+     is already in BOOTSEL mode, this step is skipped -- but only if it
+     is not at the same time on USB with firmware: then the BOOTSEL
+     device on its port is a different board.
   3. Assign the BOOTSEL drive: by its USB port (tools/ports.map),
      because the serial number of the boot ROM is not unique. Without
      ports.map there may only be one BOOTSEL device.
@@ -174,6 +184,47 @@ def tty(ser):
     """
     hits = glob.glob(f"/dev/serial/by-id/*_{ser}-if00")
     return hits[0] if hits else None
+
+
+def usb_port(ser):
+    """USB port at which a board with running firmware is attached.
+
+    Args:
+        ser: Flash serial number.
+
+    Returns:
+        Port as a sysfs path like '7-1.3', or None if the board is not on
+        USB with firmware right now.
+    """
+    device = tty(ser)
+    if not device:
+        return None
+    # /sys/class/tty/ttyACMn/device is the USB interface, e.g. .../7-1.3:1.0
+    interface = Path("/sys/class/tty") / Path(os.path.realpath(device)).name / "device"
+    try:
+        return interface.resolve().parent.name
+    except OSError:
+        return None
+
+
+def check_ports():
+    """Compare tools/ports.map with the ports the boards are actually on.
+
+    Only boards running firmware can be checked; boards in BOOTSEL mode
+    or not on USB are skipped.
+
+    Returns:
+        List of mismatches as text; empty if ports.map is right or
+        missing.
+    """
+    mapped = ports()
+    wrong = []
+    for address, ser in serials().items():
+        real = usb_port(ser)
+        if real and address in mapped and mapped[address] != real:
+            wrong.append(f"{address}: ports.map says {mapped[address]}, "
+                         f"the board is on {real}")
+    return wrong
 
 
 def _sysfs(port, file):
@@ -404,6 +455,10 @@ def _flash_board(address, uf2, ser, force, log):
 
     # 1./2. Get it into BOOTSEL mode
     if port and is_bootsel(port):
+        if ser and tty(ser):
+            raise FlashError(f"port {port} shows a BOOTSEL drive, but this "
+                             f"board is on USB with firmware -- the drive "
+                             f"belongs to another board (tools/ports.map wrong?)")
         log("    already in BOOTSEL mode")
     else:
         if not ser:
@@ -432,7 +487,10 @@ def _flash_board(address, uf2, ser, force, log):
                 break
             log(f"    attempt {attempt} ({way}): not in BOOTSEL mode")
         else:
-            raise FlashError("does not go into BOOTSEL mode")
+            others = [p for p in bootsel_ports() if p != port]
+            raise FlashError("does not go into BOOTSEL mode" +
+                             (f"; BOOTSEL drive on port {', '.join(others)} "
+                              f"instead (tools/ports.map wrong?)" if others else ""))
         if not port:
             port = bootsel_ports()[0]
 
@@ -518,6 +576,12 @@ def flash(addresses, uf2=None, ser=None, force=False, log=print):
     # The source last: its cube reset at startup must not hit a node in
     # the middle of flashing.
     addresses = sorted(addresses, key=lambda a: a == SOURCE)
+    wrong = check_ports()
+    if wrong:
+        log("tools/ports.map does not match the USB ports -- nothing flashed:")
+        for w in wrong:
+            log(f"    {w}")
+        return list(addresses)
     failed = []
     for a in addresses:
         file = uf2 or uf2_for(a)

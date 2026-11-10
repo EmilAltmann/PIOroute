@@ -769,7 +769,19 @@ Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
-(rescue only by flash_nuke by hand). Procedure per board:
+(rescue only by flash_nuke by hand).
+
+**First, `ports.map` is checked against reality.** For every board
+running firmware, the USB port follows from its serial number. If one
+entry does not match, nothing is flashed. On 2026-11-10 the USB cables
+of source and sink had been swapped: the sink went into BOOTSEL on the
+source's port, and the source image landed on the sink -- whose inputs
+then drove against the outputs of four transit nodes for several
+minutes, until it was reflashed. For the same reason a BOOTSEL drive on
+a board's port is only accepted if that board is not at the same time
+on USB with firmware.
+
+Procedure per board:
 
 1. Find the board by its flash serial number; the USB product name has
    to match the address.
