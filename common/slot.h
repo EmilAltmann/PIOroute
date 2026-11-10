@@ -85,6 +85,25 @@
 
 #define SLOT_SEND_MS   (SLOT_MS - SLOT_START_MS - SLOT_GUARD_MS)  /**< Send window per slot in ms */
 
+/*
+ * Rearm at every slot boundary (1, default) or only at the end of the
+ * lead time after a cube reset (0, CMake option CUBE_REARM=OFF).
+ *
+ * The rearm cleans up whatever a fault left behind -- a shifted
+ * framing, a state machine waiting for a strobe that never comes. With
+ * 0 the state machines run on across slot boundaries, and the
+ * measurement shows whether a fault stays within its slot or carries
+ * over into the next one.
+ *
+ * The rearm at the end of the lead time stays in either case: the
+ * boards do not boot at exactly the same moment, and a board setting
+ * up its pins can send glitches into a neighbour that is already
+ * running. Those are start-up artefacts, not behaviour in operation.
+ */
+#ifndef SLOT_REARM
+#define SLOT_REARM 1                  /**< 1: rearm every slot, 0: only after the lead time (set by CMake) */
+#endif
+
 /* ------------------------------------------------------------ */
 /* Where are we?                                                 */
 /* ------------------------------------------------------------ */
@@ -182,6 +201,23 @@ static inline void slot_window(uint64_t t0, int32_t global, slot_win_t *w)
 static inline bool slot_sending(const slot_win_t *w, uint64_t t)
 {
     return t >= w->send_a && t < w->send_b;
+}
+
+/**
+ * @brief Should the state machines be rearmed at this slot boundary?
+ *
+ * Called at every slot boundary, before the number of the new slot is
+ * taken over. A negative number means the slot that just ended was
+ * none: the boundary ends the lead time after start or reset (see
+ * ::SLOT_REARM).
+ *
+ * @param prev Number of the slot that just ended; negative before slot 0.
+ * @return true with ::SLOT_REARM 1 always, with 0 only at the end of
+ *         the lead time.
+ */
+static inline bool slot_rearm_due(int32_t prev)
+{
+    return SLOT_REARM || prev < 0;
 }
 
 #endif /* SLOT_H */

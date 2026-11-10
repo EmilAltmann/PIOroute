@@ -158,7 +158,9 @@ void mode_run(void)
         }
 
         slot_pos(t, total, &now);
-        sink_rearm();
+        if (slot_rearm_due(cur)) {
+            sink_rearm();
+        }
 
         cur = now.global;
         st  = (report_t) { .first_err = -1 };

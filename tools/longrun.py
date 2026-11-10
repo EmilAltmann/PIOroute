@@ -3,11 +3,17 @@
 
     python3 tools/longrun.py [--hours H] [--error-reset N]
                              [--max-epoch MIN] [--max-skew-ms MS]
-                             [--targets MASK] [--route R] [--flash]
-                             [--dir DIRECTORY]
+                             [--targets MASK] [--route R] [--no-rearm]
+                             [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
+
+--no-rearm runs it with firmware that rearms its state machines only
+after the lead time, not at every slot boundary (CUBE_REARM=OFF): then
+it shows whether a fault stays within its slot or carries over into
+the following ones (consecutive faulty slots, reset reason "faulty
+slots in a row").
 
 What the program does
 ---------------------
@@ -24,8 +30,9 @@ What the program does
 
 * It resets the cube by itself when
     - N slots in a row were faulty (--error-reset, default 2; a single
-      error is cleaned up by the rearm at the start of the slot anyway
-      -- whether that works is a finding in itself),
+      error is cleaned up by the rearm at the start of the slot anyway,
+      or with --no-rearm by the framing itself -- whether that works is
+      a finding in itself),
     - a node delivers no report for six slots (if a port delivers
       nothing at all for 5 s, it is reconnected first),
     - the source is silent,
@@ -497,12 +504,20 @@ class LongRun:
         """Record a board's firmware identification and compare it.
 
         If a board reports a different identification than the others,
-        that is logged as an event.
+        that is logged as an event. If its rearm setting does not match
+        --no-rearm, the test ends.
 
         Args:
             b: The board.
             f: Fields of the VERSION line.
         """
+        no_rearm = f.get("rearm") == "off"
+        if no_rearm != self.args.no_rearm:
+            self.stop(f"board {b.addr} rearms "
+                      f"{'only after the lead time' if no_rearm else 'every slot'}, "
+                      f"expected {'only after the lead time' if self.args.no_rearm else 'every slot'}"
+                      f" -- start again with --flash")
+            return
         new = build_id(f)
         old = self.versions.get(b.addr)
         self.versions[b.addr] = new
@@ -901,7 +916,8 @@ class LongRun:
         w(f"- **Settings:** reset after {self.args.error_reset} faulty slot(s) "
           f"in a row, epoch at most {self.args.max_epoch} min, "
           f"clock skew at most {self.args.max_skew_ms} ms, "
-          f"measurement window {WINDOW_S * 1000:.0f} ms per slot")
+          f"measurement window {WINDOW_S * 1000:.0f} ms per slot, "
+          f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}")
         w("")
 
         w("## Overall balance\n")
@@ -1101,13 +1117,16 @@ def main():
                          "(default 0x7FFE = all 14); checked against the firmware")
     ap.add_argument("--route", choices=["both", "e-cube", "balanced"],
                     default="both", help="routing (default both, alternating)")
+    ap.add_argument("--no-rearm", action="store_true",
+                    help="firmware rearms its state machines only after the lead "
+                         "time, not every slot; checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))
     args = ap.parse_args()
 
     if args.flash:
         if not firmware.deploy("workload", targets=args.targets,
-                               route=args.route):
+                               route=args.route, rearm=not args.no_rearm):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

@@ -226,7 +226,9 @@ void mode_run(void)
 
             slot_pos(t, BENCH_PATHS, &now);
 
-            node_rearm();
+            if (slot_rearm_due(cur)) {
+                node_rearm();
+            }
 
             cur   = now.global;
             seq   = 0;

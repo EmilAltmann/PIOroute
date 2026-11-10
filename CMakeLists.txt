@@ -71,6 +71,11 @@ elseif(NOT CUBE_NODETEST STREQUAL "")
     message(FATAL_ERROR "CUBE_NODETEST: address like 1110, 'all' or empty")
 endif()
 
+# Rearm of the state machines at every slot boundary (all modes). OFF
+# rearms only at the end of the lead time after a cube reset, so that
+# faults are not cleaned up at the next slot (common/slot.h).
+option(CUBE_REARM "Rearm the state machines at every slot boundary" ON)
+
 # ============================================================
 # Where the debug output goes
 # ============================================================
@@ -147,6 +152,11 @@ elseif(CUBE_MODE STREQUAL "workload")
 else()
     set(CUBE_BUILD_INFO "mode=bench")
 endif()
+# Only the deviation is named: without the field the firmware rearms
+# every slot, like all firmware before the option existed.
+if(NOT CUBE_REARM)
+    string(APPEND CUBE_BUILD_INFO " rearm=off")
+endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
 # Common frame of every firmware: mode file, common headers, mode
@@ -173,6 +183,10 @@ function(cube_firmware target)
         if(CUBE_WL_BALANCED_ONLY)
             target_compile_definitions(${target} PRIVATE WL_BALANCED_ONLY=1)
         endif()
+    endif()
+
+    if(NOT CUBE_REARM)
+        target_compile_definitions(${target} PRIVATE SLOT_REARM=0)
     endif()
 
     if(CUBE_LOG_USB)

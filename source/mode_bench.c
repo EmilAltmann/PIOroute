@@ -129,7 +129,9 @@ void mode_run(void)
 
             slot_pos(time_us_64() - t0, BENCH_PATHS, &now);
 
-            source_rearm();
+            if (slot_rearm_due(cur)) {
+                source_rearm();
+            }
 
             cur = now.global;
             st  = (report_t) { .slot = now.slot, .pass = now.pass };

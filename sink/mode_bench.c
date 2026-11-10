@@ -173,7 +173,9 @@ void mode_run(void)
 
         slot_pos(t, BENCH_PATHS, &now);
 
-        sink_rearm();
+        if (slot_rearm_due(cur)) {
+            sink_rearm();
+        }
 
         cur = now.global;
 

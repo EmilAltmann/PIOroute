@@ -417,6 +417,17 @@ clear FIFOs, restart, pins to idle, set the entry point, **clear all
 eight PIO0 IRQ flags**, set exactly one token, start again.
 This is safe because nobody sends in the guard window before it.
 
+The rearm is part of the measurement framework, not of the network: it
+cleans up what a fault left behind (shifted framing, a state machine
+waiting for a strobe that never comes), so that every slot is a
+measurement of its own. With `CUBE_REARM=OFF` it only happens once, at
+the end of the lead time after a cube reset (`slot_rearm_due()` in
+`slot.h`). Then the state machines run on across slot boundaries, and a
+long run shows whether a fault stays within its slot or carries over
+into the next ones (8.6). The rearm after the lead time stays, because
+the boards do not boot at exactly the same moment and a booting board
+can send glitches into a neighbour that is already running.
+
 ---
 
 ## 5. Packets and routing
@@ -555,6 +566,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_WL_ECUBE_ONLY`    | `OFF`     | e-cube only |
 | `CUBE_WL_BALANCED_ONLY` | `OFF`     | balanced table only |
 | `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
+| `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -752,7 +764,8 @@ tools call it.
 | `firmware.py deploy [options]` | build and flash all 16 |
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
-`--route both|e-cube|balanced`, `--rot N`.
+`--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
+(`CUBE_REARM=OFF`).
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
@@ -825,6 +838,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--flash`          | off      | build the workload firmware first and flash all boards |
 | `--targets MASK`   | `0x7FFE` | targets of the requests, checked against the firmware |
 | `--route R`        | `both`   | `both`, `e-cube` or `balanced`, also checked |
+| `--no-rearm`       | off      | firmware with `CUBE_REARM=OFF`, built so with `--flash`, otherwise checked against the `VERSION` lines |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
 Reset triggers:
@@ -1143,6 +1157,15 @@ program caught both without losing measurements.
 - [x] Code, tools and documentation translated to English (2026-10-28);
       the German state is kept as the tag `german-final`, old logs stay
       readable (section 1, conventions).
+- [ ] Is the rearm at every slot still needed? Since the fixes to
+      READY and the invalid tokens, a bit slip stayed within 1-2 packets
+      in the long run (10.5); whether a state machine can still hang
+      permanently is open. Option `CUBE_REARM=OFF` / `longrun.py
+      --no-rearm` (2026-11-10); to be measured against the edge test,
+      phase 1 (`--targets 0x1800 --route e-cube`), with and without
+      rearm. Isolated faulty slots -> the rearm is not needed;
+      consecutive faulty slots -> a fault carries over, `pc_end` shows
+      where.
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.

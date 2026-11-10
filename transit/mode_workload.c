@@ -177,7 +177,9 @@ void mode_run(void)
 
             slot_pos(t, WL_SLOTS, &now);
 
-            node_rearm();
+            if (slot_rearm_due(cur)) {
+                node_rearm();
+            }
 
             cur = now.global;
             q_head = 0; q_count = 0; last_due = t32;
