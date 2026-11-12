@@ -1,0 +1,83 @@
+; ============================================================
+; SPI links in PIO (transport CUBE_NET=spi, common/net.h)
+; ============================================================
+;
+; SPI mode 0 on the existing wiring of every edge:
+;
+;   DATA    = MOSI   sender -> receiver
+;   STROBE  = SCK    sender -> receiver, idle low, sampled on the rising edge
+;   SELECT  = CS     sender -> receiver, ACTIVE HIGH, frames one packet
+;   READY   =        receiver -> sender: "free and room for a packet"
+;
+; CS is active high instead of the usual active low: the receivers
+; have pull-downs on their inputs, so an unconnected or booting sender
+; reads as "not selected" -- the safe idle state, as in the PIO
+; transport.
+;
+; READY is the one extension beyond SPI, which has no flow control. The
+; sender checks it ONCE before a packet, then clocks 32 bits LSB first
+; without any acknowledgement. The receiver drops READY as soon as it
+; has seen CS and only raises it again once the packet is in its FIFO
+; and CS is low again. So the sender can never see a stale READY from
+; the packet before.
+;
+; Resynchronisation comes from CS: whatever happens to the bits of a
+; packet, the receiver starts the next one only at the next rising CS
+; edge. A bit too many or too few costs at most this packet and the
+; one it runs into.
+
+; ------------------------------------------------------------
+; Receiver (sink inputs, transit inputs)
+; ------------------------------------------------------------
+;
+;   IN base + 0   MOSI (DATA)     input
+;   IN base + 1   SCK (STROBE)    input
+;   IN base + 2   CS (SELECT)     input
+;   side-set      READY           output
+;
+; Shifts right: the first bit lands at position 0, the word arrives in
+; reading order. Runs at the full system clock, so that it samples
+; every edge of the (slower) SCK.
+
+.program spi_slave
+.side_set 1
+
+.wrap_target
+public entry:
+    wait 0 pin 2        side 0      ; CS released (after a packet, at the start)
+    wait 1 pin 2        side 1      ; READY: free -- wait for CS
+    set x, 31           side 0      ; selected: READY down for the whole packet
+bit:
+    wait 1 pin 1        side 0      ; SCK rising
+    in pins, 1          side 0
+    wait 0 pin 1        side 0
+    jmp x-- bit         side 0
+    push block          side 0      ; FIFO full: stays here, READY low = backpressure
+.wrap
+
+; ------------------------------------------------------------
+; Sender of the source (one SM per output, own pins)
+; ------------------------------------------------------------
+;
+;   OUT           MOSI (DATA)     output
+;   SET           CS (SELECT)     output
+;   side-set      SCK (STROBE)    output
+;   IN base + 0   READY           input
+;
+; One FIFO word = one packet, shifted out LSB first. Four SM cycles per
+; SCK half period; the SPI clock follows from the clock divider of the
+; SM (SPI_CLKDIV, link_config.h).
+
+.program spi_source
+.side_set 1
+
+.wrap_target
+    pull block          side 0
+    wait 1 pin 0        side 0      ; receiver free
+    set pins, 1         side 0      ; CS
+    set x, 31           side 0
+bit:
+    out pins, 1         side 0 [3]  ; data in the low phase
+    jmp x-- bit         side 1 [3]  ; receiver samples on the rising edge
+    set pins, 0         side 0      ; CS released, SCK low
+.wrap

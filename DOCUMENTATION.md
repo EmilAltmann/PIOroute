@@ -368,7 +368,8 @@ threshold of the other side.
 
 The test modes move packets only through the functions `net_*()`;
 which implementation sits underneath is chosen by the CMake option
-`CUBE_NET` (today only `pio`, everything in this section). Each role
+`CUBE_NET`: `pio` (everything else in this section) or `spi` (SPI
+transport, below). Each role
 has its own part of the interface, because the roles differ in what
 they can do:
 
@@ -403,6 +404,62 @@ When the layer was split off (2026-11-12) the machine code on the
 packet path stayed the same: in all 64 images of bench, workload, node
 test and fault injection every function has the same size, and the
 disassembly of `mode_run` only differs in addresses.
+
+### SPI transport (`CUBE_NET=spi`)
+
+The reference for the comparison (12.5): SPI mode 0 in PIO on **the
+same wires and pins**, but forwarding by the CPU instead of the PIO
+router.
+
+| Line | SPI | Direction |
+|---|---|---|
+| DATA | MOSI | sender -> receiver |
+| STROBE | SCK, idle low, sampled on the rising edge | sender -> receiver |
+| SELECT | CS, **active high** (pull-down = not selected), frames one packet | sender -> receiver |
+| READY | flow control: "free and room for a packet" -- an extension, SPI has none | receiver -> sender |
+
+Per packet: the sender waits for READY, raises CS, clocks 32 bits LSB
+first without acknowledgement, drops CS. The receiver drops READY as
+soon as it sees CS and only raises it again once the packet is in its
+FIFO and CS is low again -- the sender cannot see a stale READY.
+Whatever happens to the bits, the receiver starts the next packet only
+at the next CS edge: CS resynchronises.
+
+| Program | Where | Instructions |
+|---|---|---:|
+| `spi_slave` (`common/spi_link.pio`) | every input (sink, transit), own SM, full clock | 8 |
+| `spi_source` (`common/spi_link.pio`) | source, one SM per output | 7 |
+| `spi_master` (`transit/spi_master.pio`) | transit, ONE SM for all outputs: shared MOSI/SCK, CS per output, READY pin patched per output | 17 |
+
+**SPI clock:** 8 SM cycles per SCK period, clock divider of the
+senders `SPI_CLKDIV` (`link_config.h`, default 2.0): **7.8 MHz** at
+125 MHz, below the limit of the RP2040's hardware SPI slave
+(clk_peri/12). 32 bits take ~4.1 us, ~240k packets/s per link -- the
+links are not the bottleneck, the CPU is.
+
+**Forwarding on core 0, in `net_receive()`.** The transit node reads a
+word from a receiver, takes its token (MSB first in bits 0-1) and
+either returns it to the mode (LOCAL or an invalid token, as with the
+PIO router, then `word >> 2`) or hands it to the master with the
+**output index in place of the token**: `OUT PC, 2` jumps into the
+jump table, the 30 bits after the token go out, followed by the two
+zeros that move into the OSR. Because the modes call `net_receive()` in
+every pass of their loop, forwarding costs the CPU the application runs
+on -- exactly the overhead o (LogP, 12.4) the comparison is about.
+`net_receive()` and `net_inject()` run from RAM.
+
+Flow control: if the master's FIFO is full, the word waits per input
+(`held`) and that input is not read further; its receiver fills its
+FIFO, stops in front of `PUSH` with READY low, and the sender in front
+of it waits. Inputs are served round robin. An injected packet with
+LOCAL token is looped back once (`net_loop_full`).
+
+Queue depths as with PIO: at most two packets per output at the source
+(`net_link_free()`), four words per receiver and in the master.
+`net_diag()` has the same layout (PCs of the receivers, master PC at
+bits 24-29, bit 30 = a word is held back). The `VERSION` line carries
+`net=spi`. Fault injection (`CUBE_FAULT`) is not available: its READY
+condition describes the PIO input stage.
 
 ### Source (`0000`)
 
@@ -648,7 +705,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
 | `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
 | `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
-| `CUBE_NET`              | `pio`     | transport layer (4, transport layer); `pio` is the only one so far. Another value appears in the `VERSION` line as `net=...` |
+| `CUBE_NET`              | `pio`     | transport layer (4): `pio` or `spi` (SPI transport, 4). `spi` appears in the `VERSION` line as `net=spi`; not together with `CUBE_FAULT` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -847,7 +904,7 @@ tools call it.
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
-(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio`
+(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi`
 (`CUBE_NET`).
 
 **`picotool load` is not used.** An aborted write left half images on
@@ -935,6 +992,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--route R`        | `both`   | `both`, `e-cube` or `balanced`, also checked |
 | `--no-rearm`       | off      | firmware with `CUBE_REARM=OFF`, built so with `--flash`, otherwise checked against the `VERSION` lines |
 | `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
+| `--net pio\|spi`   | `pio`    | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
 Reset triggers:
@@ -1524,7 +1582,8 @@ Two hardware instances per interface each, more through PIO.
 1. [x] Separate the transport layer (12.1, 2026-11-12)
 2. [x] Set up git, commit hash and build options in the logs
        (2026-10-22, `VERSION` line)
-3. [ ] PIO-SPI as the second transport, on the existing wiring (12.5)
+3. [x] PIO-SPI as the second transport, on the existing wiring (12.5,
+       2026-11-12; 4, SPI transport)
 4. [ ] SYNC line and clock alignment (12.1)
 5. [ ] Hashing workload and single-board comparison (12.2) -- without
        hardware changes

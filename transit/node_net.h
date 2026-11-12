@@ -41,6 +41,8 @@ uint32_t net_diag(void);
 
 #if defined(NET_PIO)
 #include "node_net_pio.h"
+#elif defined(NET_SPI)
+#include "node_net_spi.h"
 #else
 #error "No transport selected (CMake option CUBE_NET)"
 #endif

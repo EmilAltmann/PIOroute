@@ -36,6 +36,8 @@ void net_stop(void);
 
 #if defined(NET_PIO)
 #include "source_net_pio.h"
+#elif defined(NET_SPI)
+#include "source_net_spi.h"
 #else
 #error "No transport selected (CMake option CUBE_NET)"
 #endif

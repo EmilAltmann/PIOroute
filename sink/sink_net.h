@@ -24,6 +24,8 @@
 
 #if defined(NET_PIO)
 #include "sink_net_pio.h"
+#elif defined(NET_SPI)
+#include "sink_net_spi.h"
 #else
 #error "No transport selected (CMake option CUBE_NET)"
 #endif

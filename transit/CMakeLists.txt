@@ -19,6 +19,11 @@ function(add_transit_node target address product)
             ${CMAKE_CURRENT_LIST_DIR}/input_stage.pio)
         pico_generate_pio_header(${target}
             ${CMAKE_CURRENT_LIST_DIR}/injector.pio)
+    elseif(CUBE_NET STREQUAL "spi")
+        pico_generate_pio_header(${target}
+            ${CMAKE_SOURCE_DIR}/common/spi_link.pio)
+        pico_generate_pio_header(${target}
+            ${CMAKE_CURRENT_LIST_DIR}/spi_master.pio)
     endif()
 
     target_link_libraries(${target} pico_stdlib hardware_pio pico_multicore)

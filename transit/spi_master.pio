@@ -1,0 +1,58 @@
+; ============================================================
+; SPI sender of a transit node (transport CUBE_NET=spi), PIO1
+; ============================================================
+;
+; ONE SPI master for all outputs, as on a real SPI bus: MOSI and SCK
+; are shared, every output has its own CS. That is exactly the wiring
+; of the transit outputs (OUT_DATA, OUT_STROBE, SELECT_i).
+;
+;   OUT           MOSI    GP28 (OUT_DATA)
+;   side-set      SCK     GP27 (OUT_STROBE)
+;   SET           CS_0..2 GP18..20 (SELECT per output)
+;   wait gpio     READY_i LINK_READY(output_dim[i]), patched
+;
+; The CPU forwards: it reads a packet from an input, takes the token,
+; and hands the word over with the OUTPUT INDEX in place of the token
+; (bits 0-1). OUT PC jumps into the jump table with it; what is left in
+; the OSR are exactly the 30 bits after the token, and the last two
+; OUTs shift out the zeros that come in from the top -- the two padding
+; bits every hop appends.
+;
+; The program sits at address 0 (OUT PC is absolute). The three WAIT
+; instructions get the READY pin of their output from the CPU before
+; loading, like the router of the PIO transport. Index 3 never comes
+; (the CPU delivers LOCAL itself); it would land on the PULL and drop
+; the word.
+;
+; Same bit loop as spi_source: four SM cycles per SCK half period.
+
+.program spi_master
+.side_set 1
+.origin 0
+
+public jump_table:
+    jmp out_a           side 0
+    jmp out_b           side 0
+    jmp out_c           side 0
+.wrap_target
+public entry:
+    pull block          side 0
+    out pc, 2           side 0
+public out_a:
+    wait 1 gpio 0       side 0      ; READY of output 0 (patched)
+    set pins, 1         side 0      ; CS_0
+    jmp send            side 0
+public out_b:
+    wait 1 gpio 0       side 0      ; READY of output 1 (patched)
+    set pins, 2         side 0      ; CS_1
+    jmp send            side 0
+public out_c:
+    wait 1 gpio 0       side 0      ; READY of output 2 (patched)
+    set pins, 4         side 0      ; CS_2
+send:
+    set x, 31           side 0
+bit:
+    out pins, 1         side 0 [3]
+    jmp x-- bit         side 1 [3]
+    set pins, 0         side 0      ; CS released, SCK low
+.wrap

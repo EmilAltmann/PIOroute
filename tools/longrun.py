@@ -4,7 +4,8 @@
     python3 tools/longrun.py [--hours H] [--error-reset N]
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
-                             [--fault NODE:extra:N] [--flash] [--dir DIRECTORY]
+                             [--fault NODE:extra:N] [--net pio|spi]
+                             [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -22,6 +23,10 @@ then counts per pulse how many slots in a row were faulty -- 0: the
 pulse went unnoticed, 1: the fault stayed within its slot, more: it
 carried over. With --fault, --error-reset defaults to 3 * N, so that a
 fault carrying over is measured instead of being cut off right away.
+
+--net spi runs it on the SPI transport (CUBE_NET=spi, common/net.h)
+instead of the PIO links; the report is the same, so that both can be
+compared directly.
 
 What the program does
 ---------------------
@@ -524,7 +529,8 @@ class LongRun:
 
         If a board reports a different identification than the others,
         that is logged as an event. If its rearm setting does not match
-        --no-rearm, or its fault injection --fault, the test ends.
+        --no-rearm, its fault injection --fault, or its transport --net,
+        the test ends.
 
         Args:
             b: The board.
@@ -536,6 +542,10 @@ class LongRun:
                       f"{'only after the lead time' if no_rearm else 'every slot'}, "
                       f"expected {'only after the lead time' if self.args.no_rearm else 'every slot'}"
                       f" -- start again with --flash")
+            return
+        if f.get("net", "pio") != self.args.net:
+            self.stop(f"board {b.addr} has transport '{f.get('net', 'pio')}', "
+                      f"expected '{self.args.net}' -- start again with --flash")
             return
         if f.get("fault", "") != self.args.fault:
             self.stop(f"board {b.addr} has fault injection "
@@ -1004,7 +1014,8 @@ class LongRun:
           f"clock skew at most {self.args.max_skew_ms} ms, "
           f"measurement window {WINDOW_S * 1000:.0f} ms per slot, "
           f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}"
-          + (f", fault injection {self.args.fault}" if self.args.fault else ""))
+          + (f", fault injection {self.args.fault}" if self.args.fault else "")
+          + f", transport {self.args.net}")
         w("")
 
         w("## Overall balance\n")
@@ -1242,6 +1253,9 @@ def main():
                     help="firmware in which NODE gives its output strobe an "
                          "extra pulse in every N-th slot (e.g. 0100:extra:4); "
                          "checked against the firmware")
+    ap.add_argument("--net", choices=["pio", "spi"], default="pio",
+                    help="transport layer (CUBE_NET, default pio); "
+                         "checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))
     args = ap.parse_args()
@@ -1257,7 +1271,7 @@ def main():
     if args.flash:
         if not firmware.deploy("workload", targets=args.targets,
                                route=args.route, rearm=not args.no_rearm,
-                               fault=args.fault):
+                               fault=args.fault, net=args.net):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

@@ -11,6 +11,10 @@ if(CUBE_NET STREQUAL "pio")
     pico_generate_pio_header(cube_source
         ${CMAKE_SOURCE_DIR}/common/link_tx.pio
     )
+elseif(CUBE_NET STREQUAL "spi")
+    pico_generate_pio_header(cube_source
+        ${CMAKE_SOURCE_DIR}/common/spi_link.pio
+    )
 endif()
 
 target_link_libraries(cube_source

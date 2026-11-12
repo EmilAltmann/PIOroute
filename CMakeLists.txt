@@ -91,10 +91,12 @@ set(CUBE_FAULT "" CACHE STRING "Fault injection: node:extra:every (e.g. 0100:ext
 #
 #   pio   links and routing entirely in PIO (link_tx/link_rx, input
 #         stages, injector, router)
-set(CUBE_NET pio CACHE STRING "Transport layer: pio")
-set_property(CACHE CUBE_NET PROPERTY STRINGS pio)
-if(NOT CUBE_NET MATCHES "^(pio)$")
-    message(FATAL_ERROR "CUBE_NET: pio (got '${CUBE_NET}')")
+#   spi   SPI mode 0 in PIO on the same wires, forwarding by the CPU
+#         (common/spi_link.pio, transit/spi_master.pio)
+set(CUBE_NET pio CACHE STRING "Transport layer: pio or spi")
+set_property(CACHE CUBE_NET PROPERTY STRINGS pio spi)
+if(NOT CUBE_NET MATCHES "^(pio|spi)$")
+    message(FATAL_ERROR "CUBE_NET: pio or spi (got '${CUBE_NET}')")
 endif()
 string(TOUPPER "${CUBE_NET}" CUBE_NET_UPPER)
 message(STATUS "Transport layer: ${CUBE_NET}")
@@ -146,6 +148,12 @@ if(NOT CUBE_FAULT STREQUAL "")
     endif()
     if(NOT CUBE_MODE STREQUAL "workload")
         message(FATAL_ERROR "CUBE_FAULT: only in the workload (CUBE_WORKLOAD=ON)")
+    endif()
+    # The READY condition of fault.h ("receiver waits for a strobe")
+    # describes the PIO input stage; the SPI receiver holds READY low
+    # during a packet.
+    if(NOT CUBE_NET STREQUAL "pio")
+        message(FATAL_ERROR "CUBE_FAULT: only with CUBE_NET=pio")
     endif()
 endif()
 

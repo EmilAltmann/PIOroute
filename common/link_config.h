@@ -3,7 +3,7 @@
 
 /**
  * @file link_config.h
- * @brief Common PIO clock divider of all firmwares.
+ * @brief Common PIO clock dividers of all firmwares.
  *
  * Common clock configuration for all firmwares.
  *
@@ -40,5 +40,22 @@
  * then run the single-path benchmark and a long run.
  */
 #define LINK_CLKDIV 1.0f              /**< Clock divider of all PIO state machines */
+
+/*
+ * SPI transport (CUBE_NET=spi, common/spi_link.pio): clock divider of
+ * the SENDING state machines. One SCK period takes 8 SM cycles, so
+ *
+ *   SCK = clk_sys / (8 * SPI_CLKDIV)      2.0 -> 7.8 MHz at 125 MHz
+ *
+ * The receivers always run at LINK_CLKDIV: they have to see every
+ * edge. 7.8 MHz lies below the limit of the RP2040's hardware SPI slave
+ * (clk_peri / 12, ~10.4 MHz), so the reference is not faster than real
+ * SPI hardware could be. 1.0 (15.6 MHz) would leave the receiver four
+ * cycles per half period -- as wide as the router strobe of the PIO
+ * transport.
+ */
+#ifndef SPI_CLKDIV
+#define SPI_CLKDIV 2.0f               /**< Clock divider of the SPI senders */
+#endif
 
 #endif /* LINK_CONFIG_H */

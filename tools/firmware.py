@@ -4,7 +4,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
 
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
-                        [--fault NODE:extra:N] [--net pio]
+                        [--fault NODE:extra:N] [--net pio|spi]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -107,7 +107,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
             only at the end of the lead time (all modes).
         fault: Workload: fault injection 'node:extra:every', e.g.
             '0100:extra:4'; empty = off (transit/fault.h).
-        net: Transport layer (common/net.h): 'pio'.
+        net: Transport layer (common/net.h): 'pio' or 'spi'.
         log: Output function for progress and errors.
 
     Returns:
@@ -654,7 +654,7 @@ def _build_options(ap):
     ap.add_argument("--fault", default="", metavar="NODE:extra:N",
                     help="workload: NODE gives its output strobe an extra "
                          "pulse in every N-th slot, e.g. 0100:extra:4")
-    ap.add_argument("--net", choices=["pio"], default="pio",
+    ap.add_argument("--net", choices=["pio", "spi"], default="pio",
                     help="transport layer (common/net.h, default pio)")
 
 
