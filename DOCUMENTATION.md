@@ -55,6 +55,7 @@ common/        shared headers and PIO programs
   link_config.h  PIO clock divider (LINK_CLKDIV)
   link_tx.pio    link sender (source)
   link_rx.pio    link receiver (sink)
+  net.h          transport layer: contract of every implementation
   slot.h         common schedule: clock, slots, send window
   report.h       handing slot reports to core 1, console
   bench.h        single-path benchmark: paths
@@ -62,18 +63,22 @@ common/        shared headers and PIO programs
   nodetest.h     node test: configurations, feed/egress routes
 source/        firmware of the source 0000
   main.c           startup
-  source_hw.c/.h   hardware: four send SMs, RUN line
+  source_hw.c/.h   board: RUN line, console
+  source_net.h     transport of the source (four outputs)
+  source_net_pio.c/.h  PIO implementation: four send SMs
   mode_*.c         one file per test mode
 transit/       firmware of the transit nodes (one code, address by define)
   main.c           startup
-  node_hw.c/.h     hardware: router, input stages, injector
+  node_hw.c/.h     board: address, topology, output wiring
+  node_net.h       transport of a transit node
+  node_net_pio.c/.h  PIO implementation: router, input stages, injector
   mode_*.c         one file per test mode
   fault.h          fault injection: extra strobe pulse (CUBE_FAULT)
   input_stage.pio  input stage (PIO0)
   injector.pio     injector / token passer (PIO0)
   cube_router.pio  router (PIO1)
 sink/          firmware of the sink 1111
-  main.c, sink_hw.c/.h, mode_*.c   as above
+  main.c, sink_hw.h, sink_net.h, sink_net_pio.c/.h, mode_*.c   as above
 tools/         flashing, recording, analysis
 measurements/  raw logs and analyses per run (local)
 README.md      introduction and quick start
@@ -125,7 +130,7 @@ place in the code they are about.
  * @param dim Dimension of the link = SM number.
  * @return true if at most two of the four slots are occupied.
  */
-static inline bool source_link_free(uint dim);
+static inline bool net_link_free(uint dim);
 ```
 
 **Checking:** `python3 tools/check_docs.py` reports every place where
@@ -217,7 +222,7 @@ boards. In addition, a common ground connects all 16 boards.
 
 One line per edge, four wires plus ground. The physical pins of the
 Pico are given in brackets. The list follows from the same rules as
-the firmware (`packet.h`, `transit/node_hw.c`) and matches the build
+the firmware (`packet.h`, `transit/node_net_pio.c`) and matches the build
 plan the wiring was done from.
 
 Two pitfalls when plugging:
@@ -359,6 +364,46 @@ threshold of the other side.
 
 ## 4. Node structure in PIO
 
+### Transport layer (`common/net.h`, `CUBE_NET`)
+
+The test modes move packets only through the functions `net_*()`;
+which implementation sits underneath is chosen by the CMake option
+`CUBE_NET` (today only `pio`, everything in this section). Each role
+has its own part of the interface, because the roles differ in what
+they can do:
+
+| Role | Interface | Header / PIO implementation |
+|---|---|---|
+| source | `net_link_free(dim)`, `net_send(dim, word)`, `net_stop()` | `source_net.h` / `source_net_pio.c/.h` |
+| transit | `net_receive(&word)`, `net_inject_full()`, `net_inject(word)`, `net_diag()` | `node_net.h` / `node_net_pio.c/.h` |
+| sink | `net_receive(dim, &word)` | `sink_net.h` / `sink_net_pio.c/.h` |
+| all | `net_init()`, `net_rearm()` | `net.h` |
+
+The contract every implementation keeps (`net.h`):
+
+- **Forwarding is the transport's business.** A transit node's mode
+  only gets packets for LOCAL (and invalid tokens) and only injects its
+  own; whether the PIO router forwards or a loop on the CPU, it does not
+  notice.
+- Words arrive in reading order (payload in the low bits), with the
+  tokens consumed as in 5.1.
+- Flow control instead of loss; order per sender-receiver pair is
+  preserved.
+- `net_rearm()` throws away everything inside the node and brings the
+  lines into their idle state; only called when nothing is in flight.
+
+The functions on the packet path are `static inline` in the
+implementation's header, so the transport costs no call. What is not
+transport stays on the board side: RUN line and console of the source
+(`source_hw.c`), topology and output wiring of the transit nodes
+(`node_hw.c/.h`). `net_diag()` is the word the reports carry as
+`pc_error`/`pc_end`; for PIO it holds the program counters.
+
+When the layer was split off (2026-11-12) the machine code on the
+packet path stayed the same: in all 64 images of bench, workload, node
+test and fault injection every function has the same size, and the
+disassembly of `mode_run` only differs in addresses.
+
 ### Source (`0000`)
 
 - PIO0, 4 SMs with `link_tx`, one per dimension. No shared resource, no
@@ -411,7 +456,7 @@ framing is preserved.
 PIO0, 4 SMs with `link_rx`, one per input, each with its own FIFO. No
 arbitration; the CPU reads them in turn.
 
-### Rearm (`source_rearm`, `node_rearm`, `sink_rearm`)
+### Rearm (`net_rearm`)
 
 At the start of every slot each node sets up all SMs anew: disable,
 clear FIFOs, restart, pins to idle, set the entry point, **clear all
@@ -568,9 +613,9 @@ error, only emptiness.
 Every firmware has one file per mode, `mode_bench.c`,
 `mode_workload.c`, `mode_nodetest.c`; `cube_firmware()` in
 `CMakeLists.txt` only links the one of the selected mode. The modes
-talk to the PIO blocks through a small hardware layer (`source_hw.h`,
-`node_hw.h`, `sink_hw.h`) and hand their slot reports to core 1
-through `report.h`.
+move packets only through the transport layer (`net_*()`, 4) and the
+board headers (`source_hw.h`, `node_hw.h`, `sink_hw.h`), and hand their
+slot reports to core 1 through `report.h`.
 
 **Firmware identification.** At configure time CMake determines the
 commit (`git describe --always --dirty`; `-dirty` means: built with
@@ -603,6 +648,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
 | `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
 | `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
+| `CUBE_NET`              | `pio`     | transport layer (4, transport layer); `pio` is the only one so far. Another value appears in the `VERSION` line as `net=...` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -801,7 +847,8 @@ tools call it.
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
-(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`).
+(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio`
+(`CUBE_NET`).
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
@@ -1253,21 +1300,25 @@ architecture and on alternative implementations.
 
 ### 12.1 Foundations for all plans
 
-**Separate the transport layer.** The network goes behind a small
-interface:
+**Separate the transport layer** -- done on 2026-11-12, see 4
+(transport layer). All tests run on top of it unchanged (single path,
+workload, hashing, cleanroom). Underneath only the implementation is
+swapped: PIO, PIO-SPI, CPU bit banging, UART, I2C. Slot plan, RUN
+synchronisation, triple bookkeeping and analysis stay identical -- only
+that makes the variants comparable, and each new one only costs the
+transport layer.
 
-```c
-void     net_init(void);
-void     net_rearm(void);                 /* start of slot */
-bool     net_send(uint dim, uint32_t w);  /* false = full */
-bool     net_recv(uint32_t *w, uint *in); /* false = empty */
-```
+Two differences from the first sketch (a single `net_send(dim, w)` /
+`net_recv(&w, &in)` for everybody):
 
-All tests run on top of it unchanged (single path, workload, hashing,
-cleanroom). Underneath only the implementation is swapped: PIO, CPU bit
-banging, UART, SPI, I2C. Slot plan, RUN synchronisation, triple
-bookkeeping and analysis stay identical -- only that makes the variants
-comparable, and each new one only costs the transport layer.
+- The interface is **per role**. The source has one queue per output
+  (a full link must not hold up the others), the transit node one
+  injection queue, the sink one queue per input (the modes check the
+  input).
+- **Forwarding belongs to the transport.** A transit node's mode only
+  sees packets for itself. With PIO the router forwards; with an
+  implementation in which the CPU forwards, that loop is part of the
+  transport, not of the mode.
 
 **Versioning.** Git has been set up since 2026-10-22 (without
 measurement data and device-specific files, see `.gitignore`). Every
@@ -1401,6 +1452,27 @@ Two hardware instances per interface each, more through PIO.
   RP2040 slave:
   - clock at most about clk_peri/12
   - with CPHA=0, CS has to toggle per frame
+
+  **Decision (2026-11-12): SPI in PIO on the existing wiring** as the
+  reference. Every edge already has the SPI lines: DATA = MOSI,
+  STROBE = SCK, SELECT = CS; READY stays as flow control ("slave has
+  room"), an extension beyond SPI. A transit node is one master
+  (shared DATA/STROBE, a CS per output), every input its own slave SM.
+  The CPU forwards: it reads the token from the slave's FIFO, consumes
+  it and hands the word to the master. The reference thus compares
+  **routing in PIO against a standard protocol with forwarding in
+  software** -- with the same wires, pins and synchroniser. That is the
+  overhead o of the LogP model (12.4). The SPI clock is a free
+  parameter of its own.
+
+  Hardware SPI does not fit the wiring: the SPI functions sit on GPIO
+  n mod 4 = 0 RX, 1 CSn, 2 SCK, 3 TX, in aligned groups of four per
+  instance (0-7, 16-23 SPI0; 8-15, 24-29 SPI1). Our blocks have DATA on
+  2 mod 4, STROBE on 3, SELECT on 0, and the transit output DATA on
+  GP28 (RX function). Even with lines reinterpreted and directions
+  turned round, only the inputs D0 (SPI0) and D2 (SPI1) would fit, and
+  there are only two instances for up to three inputs and three
+  outputs. Hardware SPI therefore stays with the rebuild below.
 - **I2C** is a counter-design: a bus with addressing and arbitration
   instead of point to point, at most 1 MHz, flow control by clock
   stretching. Good for the comparison "bus versus point to point",
@@ -1449,13 +1521,14 @@ Two hardware instances per interface each, more through PIO.
 
 ### 12.9 Order
 
-1. [ ] Separate the transport layer (12.1)
+1. [x] Separate the transport layer (12.1, 2026-11-12)
 2. [x] Set up git, commit hash and build options in the logs
        (2026-10-22, `VERSION` line)
-3. [ ] SYNC line and clock alignment (12.1)
-4. [ ] Hashing workload and single-board comparison (12.2) -- without
+3. [ ] PIO-SPI as the second transport, on the existing wiring (12.5)
+4. [ ] SYNC line and clock alignment (12.1)
+5. [ ] Hashing workload and single-board comparison (12.2) -- without
        hardware changes
-5. [ ] Cleanroom with DMA on PIO (12.3)
-6. [ ] CPU implementation (12.4)
-7. [ ] UART, SPI, I2C (12.5) -- last, because only they need new
-       wiring
+6. [ ] Cleanroom with DMA on PIO (12.3)
+7. [ ] CPU implementation (12.4)
+8. [ ] UART, hardware SPI, I2C (12.5) -- last, because only they need
+       new wiring

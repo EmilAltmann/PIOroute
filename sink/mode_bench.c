@@ -120,7 +120,7 @@ void mode_run(void)
         for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
             uint32_t value;
 
-            while (sink_receive(d, &value)) {
+            while (net_receive(d, &value)) {
                 const uint32_t payload =
                     (value >> shift) & ((1u << PAYLOAD_BITS) - 1u);
 
@@ -174,7 +174,7 @@ void mode_run(void)
         slot_pos(t, BENCH_PATHS, &now);
 
         if (slot_rearm_due(cur)) {
-            sink_rearm();
+            net_rearm();
         }
 
         cur = now.global;

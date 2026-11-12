@@ -146,7 +146,7 @@ static void drain(
 ) {
     uint32_t word;
 
-    while (node_receive(&word)) {
+    while (net_receive(&word)) {
         const uint32_t payload =
             (word >> shift) & ((1u << PAYLOAD_BITS) - 1u);
 
@@ -227,7 +227,7 @@ void mode_run(void)
             slot_pos(t, BENCH_PATHS, &now);
 
             if (slot_rearm_due(cur)) {
-                node_rearm();
+                net_rearm();
             }
 
             cur   = now.global;
@@ -250,10 +250,10 @@ void mode_run(void)
         if (is_tx && slot_sending(&win, t)) {
             loops++;
 
-            if (node_inject_full()) {
+            if (net_inject_full()) {
                 full++;
             } else {
-                node_inject(bench_build(&path,
+                net_inject(bench_build(&path,
                                         bench_payload(NODE_ADDRESS,
                                                       seq)));
                 seq++;

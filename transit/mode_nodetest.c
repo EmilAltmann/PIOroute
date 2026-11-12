@@ -43,8 +43,8 @@ typedef struct {
     uint32_t stray;                    /**< packets delivered here by mistake */
     int32_t  first_err;                /**< us from slot start to the first error, -1 = none */
     uint32_t word;                     /**< raw word of the first stray packet */
-    uint32_t pc_err;                   /**< program counters at the first error (node_pcs()) */
-    uint32_t pc_end;                   /**< program counters at the end of the slot (node_pcs()) */
+    uint32_t pc_err;                   /**< program counters at the first error (net_diag()) */
+    uint32_t pc_end;                   /**< program counters at the end of the slot (net_diag()) */
 } report_t;
 
 static report_t          report;      /**< storage of the latest slot report */
@@ -149,13 +149,13 @@ void mode_run(void)
                 st.slot   = now.slot;
                 st.pass   = now.pass;
                 st.dut    = is_dut;
-                st.pc_end = node_pcs();
+                st.pc_end = net_diag();
                 REPORT_PUBLISH(report, report_seq, st);
             }
 
             slot_pos(t, total, &now);
             if (slot_rearm_due(cur)) {
-                node_rearm();
+                net_rearm();
             }
 
             cur = now.global;
@@ -192,7 +192,7 @@ void mode_run(void)
 
         uint32_t word;
 
-        while (node_receive(&word)) {
+        while (net_receive(&word)) {
             const uint32_t payload = word & ((1u << PAYLOAD_BITS) - 1u);
             const uint stream = payload >> 18;
             const uint kind = stream >> 4;
@@ -204,7 +204,7 @@ void mode_run(void)
                 if (st.first_err < 0) {
                     st.first_err = (int32_t) (t32 - win.begin32);
                     st.word      = word;
-                    st.pc_err    = node_pcs();
+                    st.pc_err    = net_diag();
                 }
                 continue;
             }
@@ -218,7 +218,7 @@ void mode_run(void)
                 if (st.first_err < 0) {
                     st.first_err = (int32_t) (t32 - win.begin32);
                     st.word      = word;
-                    st.pc_err    = node_pcs();
+                    st.pc_err    = net_diag();
                 }
             }
 
@@ -231,7 +231,7 @@ void mode_run(void)
          * flight any more when everybody rearms at the end of the slot.
          */
         if (is_dut && cfg.inject && slot_sending(&win, t)) {
-            if (node_inject_full()) {
+            if (net_inject_full()) {
                 st.inj_full++;
             } else {
                 const uint o = inj_rr;
@@ -240,7 +240,7 @@ void mode_run(void)
 
                 inj_rr = (o + 1u == nouts) ? 0u : o + 1u;
 
-                node_inject(inj_tpl[o] |
+                net_inject(inj_tpl[o] |
                             (nt_payload(stream, inj_seq[d])
                              << inj_sh[o]));
                 inj_seq[d]++;

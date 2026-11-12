@@ -58,7 +58,7 @@ int main(void)
     printf("Shared output: DATA=%u STROBE=%u\n",
            PIN_OUT_DATA, PIN_OUT_STROBE);
 
-    node_init();
+    net_init();
 
     printf("Ready.\n");
 

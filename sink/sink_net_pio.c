@@ -5,11 +5,11 @@
 #include "link_rx.pio.h"
 #include "link_config.h"
 #include "packet.h"
-#include "sink_hw.h"
+#include "sink_net.h"
 
 /**
- * @file sink_hw.c
- * @brief Hardware layer of the sink: setting up and rearming the
+ * @file sink_net_pio.c
+ * @brief PIO transport of the sink: setting up and rearming the
  *        receive SMs.
  *
  * Sink node, address 1111.
@@ -82,7 +82,7 @@ static void init_rx(PIO pio, uint sm, uint offset, uint dim)
     pio_sm_put_blocking(pio, sm, LINK_BITS - 1);
 }
 
-void sink_init(void)
+void net_init(void)
 {
     sink_offset = pio_add_program(SINK_PIO, &link_rx_program);
 
@@ -91,7 +91,7 @@ void sink_init(void)
     }
 }
 
-void sink_rearm(void)
+void net_rearm(void)
 {
     PIO pio = SINK_PIO;
     const uint offset = sink_offset;

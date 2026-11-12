@@ -4,7 +4,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
 
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
-                        [--fault NODE:extra:N]
+                        [--fault NODE:extra:N] [--net pio]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -94,7 +94,7 @@ def build_env():
 
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
-          rearm=True, fault="", log=print):
+          rearm=True, fault="", net="pio", log=print):
     """Build the firmware, all test mode options set explicitly.
 
     Args:
@@ -107,6 +107,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
             only at the end of the lead time (all modes).
         fault: Workload: fault injection 'node:extra:every', e.g.
             '0100:extra:4'; empty = off (transit/fault.h).
+        net: Transport layer (common/net.h): 'pio'.
         log: Output function for progress and errors.
 
     Returns:
@@ -121,6 +122,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_WL_BALANCED_ONLY={'ON' if route == 'balanced' else 'OFF'}",
         f"-DCUBE_REARM={'ON' if rearm else 'OFF'}",
         f"-DCUBE_FAULT={fault}",
+        f"-DCUBE_NET={net}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -130,6 +132,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         description += ", without rearm"
     if fault:
         description += f", fault {fault}"
+    if net != "pio":
+        description += f", transport {net}"
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -614,7 +618,7 @@ def deploy(mode="bench", addresses=None, log=print, **build_options):
         addresses: List of addresses; None means all 16.
         log: Output function.
         **build_options: Further arguments for build() (dut, targets,
-            route, rot, rearm, fault).
+            route, rot, rearm, fault, net).
 
     Returns:
         True if building and flashing all boards succeeded.
@@ -650,6 +654,8 @@ def _build_options(ap):
     ap.add_argument("--fault", default="", metavar="NODE:extra:N",
                     help="workload: NODE gives its output strobe an extra "
                          "pulse in every N-th slot, e.g. 0100:extra:4")
+    ap.add_argument("--net", choices=["pio"], default="pio",
+                    help="transport layer (common/net.h, default pio)")
 
 
 def _addresses(values):
@@ -699,7 +705,8 @@ def main():
         mode = ("nodetest" if args.nodetest else
                 "workload" if args.workload else "bench")
         opts = dict(dut=args.nodetest or "all", targets=args.targets,
-                    route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault)
+                    route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault,
+                    net=args.net)
         if args.command == "build":
             return 0 if build(mode, **opts) else 1
         ok = deploy(mode, _addresses(args.addresses), **opts)

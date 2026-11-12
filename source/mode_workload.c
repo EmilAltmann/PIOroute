@@ -175,7 +175,7 @@ void mode_run(void)
             slot_pos(time_us_64() - t0, WL_SLOTS, &now);
 
             if (slot_rearm_due(cur)) {
-                source_rearm();
+                net_rearm();
             }
 
             cur      = now.global;
@@ -235,12 +235,12 @@ void mode_run(void)
 
         const uint dim = first_dim[target];
 
-        if (!source_link_free(dim)) {
+        if (!net_link_free(dim)) {
             st.full++;
             continue;
         }
 
-        source_send(dim, tpl[target] |
+        net_send(dim, tpl[target] |
                          (wl_request_payload(target, seq[target])
                           << pshift[target]));
 

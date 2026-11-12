@@ -1,0 +1,48 @@
+#ifndef NODE_NET_H
+#define NODE_NET_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "pico/stdlib.h"
+
+#include "net.h"
+#include "packet.h"
+
+/**
+ * @file node_net.h
+ * @brief Transport layer of a transit node: one queue in, one out.
+ *
+ * Besides net_init() and net_rearm() (net.h) a transit node has:
+ *
+ * - net_receive(&word): fetch a packet delivered locally, if there is
+ *   one; in reading order, the tokens up to and including our own
+ *   consumed. (static inline, from the implementation)
+ * - net_inject_full(): is the injection queue full? (static inline)
+ * - net_inject(word): inject a packet. The word carries all token
+ *   slots from our own; the transport routes it like any other.
+ *   (static inline)
+ * - net_diag(): a diagnostic word of the implementation.
+ *
+ * Forwarding happens inside the transport and is not visible here.
+ * Call node_topology() before net_init().
+ */
+
+/**
+ * @brief Diagnostic word of the transport, for the reports.
+ *
+ * The modes print it as pc_error / pc_end (WLNODE, NTDUT) without
+ * interpreting it.
+ *
+ * @return PIO: program counters of all state machines, see
+ *         node_net_pio.c.
+ */
+uint32_t net_diag(void);
+
+#if defined(NET_PIO)
+#include "node_net_pio.h"
+#else
+#error "No transport selected (CMake option CUBE_NET)"
+#endif
+
+#endif /* NODE_NET_H */

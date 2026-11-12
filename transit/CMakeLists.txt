@@ -12,16 +12,18 @@ function(add_transit_node target address product)
         NODE_ADDRESS=${address}
     )
 
-    pico_generate_pio_header(${target}
-        ${CMAKE_CURRENT_LIST_DIR}/cube_router.pio)
-    pico_generate_pio_header(${target}
-        ${CMAKE_CURRENT_LIST_DIR}/input_stage.pio)
-    pico_generate_pio_header(${target}
-        ${CMAKE_CURRENT_LIST_DIR}/injector.pio)
+    if(CUBE_NET STREQUAL "pio")
+        pico_generate_pio_header(${target}
+            ${CMAKE_CURRENT_LIST_DIR}/cube_router.pio)
+        pico_generate_pio_header(${target}
+            ${CMAKE_CURRENT_LIST_DIR}/input_stage.pio)
+        pico_generate_pio_header(${target}
+            ${CMAKE_CURRENT_LIST_DIR}/injector.pio)
+    endif()
 
     target_link_libraries(${target} pico_stdlib hardware_pio pico_multicore)
 
-    cube_firmware(${target})
+    cube_firmware(${target} node)
 
     pico_add_extra_outputs(${target})
 endfunction()

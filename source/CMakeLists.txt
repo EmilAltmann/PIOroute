@@ -7,9 +7,11 @@ target_compile_definitions(cube_source PRIVATE
     USBD_PRODUCT="Cube Source 0000"
 )
 
-pico_generate_pio_header(cube_source
-    ${CMAKE_SOURCE_DIR}/common/link_tx.pio
-)
+if(CUBE_NET STREQUAL "pio")
+    pico_generate_pio_header(cube_source
+        ${CMAKE_SOURCE_DIR}/common/link_tx.pio
+    )
+endif()
 
 target_link_libraries(cube_source
     pico_stdlib
@@ -17,6 +19,6 @@ target_link_libraries(cube_source
     pico_multicore
 )
 
-cube_firmware(cube_source)
+cube_firmware(cube_source source)
 
 pico_add_extra_outputs(cube_source)

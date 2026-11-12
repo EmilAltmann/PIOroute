@@ -83,6 +83,23 @@ option(CUBE_REARM "Rearm the state machines at every slot boundary" ON)
 set(CUBE_FAULT "" CACHE STRING "Fault injection: node:extra:every (e.g. 0100:extra:4), or empty")
 
 # ============================================================
+# Transport layer
+# ============================================================
+#
+# Which implementation moves the packets (common/net.h). The test
+# modes do not notice the difference; they only talk to net_*().
+#
+#   pio   links and routing entirely in PIO (link_tx/link_rx, input
+#         stages, injector, router)
+set(CUBE_NET pio CACHE STRING "Transport layer: pio")
+set_property(CACHE CUBE_NET PROPERTY STRINGS pio)
+if(NOT CUBE_NET MATCHES "^(pio)$")
+    message(FATAL_ERROR "CUBE_NET: pio (got '${CUBE_NET}')")
+endif()
+string(TOUPPER "${CUBE_NET}" CUBE_NET_UPPER)
+message(STATUS "Transport layer: ${CUBE_NET}")
+
+# ============================================================
 # Where the debug output goes
 # ============================================================
 #
@@ -185,20 +202,29 @@ endif()
 if(NOT CUBE_FAULT STREQUAL "")
     string(APPEND CUBE_BUILD_INFO " fault=${CUBE_FAULT}")
 endif()
+# Likewise: without the field the transport is PIO, as in all firmware
+# before the option existed.
+if(NOT CUBE_NET STREQUAL "pio")
+    string(APPEND CUBE_BUILD_INFO " net=${CUBE_NET}")
+endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
-# Common frame of every firmware: mode file, common headers, mode
-# parameters and the debug output.
-function(cube_firmware target)
+# Common frame of every firmware: mode file, transport, common headers,
+# mode parameters and the debug output. The transport of a role is the
+# file <prefix>_net_<CUBE_NET>.c in its directory; PIO programs it
+# needs are added by the role's CMakeLists.txt.
+function(cube_firmware target net_prefix)
     target_sources(${target} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/mode_${CUBE_MODE}.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/mode_${CUBE_MODE}.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/${net_prefix}_net_${CUBE_NET}.c)
 
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/common)
 
     target_compile_definitions(${target} PRIVATE
         CUBE_COMMIT="${CUBE_COMMIT}"
-        CUBE_BUILD_INFO="${CUBE_BUILD_INFO}")
+        CUBE_BUILD_INFO="${CUBE_BUILD_INFO}"
+        NET_${CUBE_NET_UPPER}=1)
 
     if(CUBE_MODE STREQUAL "nodetest")
         target_compile_definitions(${target} PRIVATE NT_DUT=${CUBE_NT_DUT}u)

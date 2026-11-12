@@ -43,6 +43,7 @@ int main(void)
                LINK_SELECT(d), LINK_READY(d));
     }
 
+    net_init();
     source_init();
 
     printf("Ready. Cube reset: 'r' on the console (RUN on GP%u).\n",

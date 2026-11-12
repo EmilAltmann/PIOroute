@@ -125,7 +125,7 @@ void mode_run(void)
         for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
             uint32_t value;
 
-            while (sink_receive(d, &value)) {
+            while (net_receive(d, &value)) {
                 /*
                  * Compact packets: the payload sits at bit 0 for EVERY
                  * sender, regardless of its distance.
@@ -177,7 +177,7 @@ void mode_run(void)
         slot_pos(t, WL_SLOTS, &now);
 
         if (slot_rearm_due(cur)) {
-            sink_rearm();
+            net_rearm();
         }
 
         cur = now.global;

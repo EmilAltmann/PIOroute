@@ -66,8 +66,8 @@ typedef struct {
      * comes.
      */
     uint32_t word;
-    uint32_t pc_err;              /**< program counters at the first error (node_pcs()) */
-    uint32_t pc_end;              /**< program counters at the end of the slot (node_pcs()) */
+    uint32_t pc_err;              /**< program counters at the first error (net_diag()) */
+    uint32_t pc_end;              /**< program counters at the end of the slot (net_diag()) */
 #if FAULT_HERE
     uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
     uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
@@ -205,7 +205,7 @@ void mode_run(void)
                     .first_err = first_err,
                     .word      = diag_word,
                     .pc_err    = diag_pc_err,
-                    .pc_end    = node_pcs(),
+                    .pc_end    = net_diag(),
 #if FAULT_HERE
                     .faults    = faults,
                     .fault_sel = fault_sel,
@@ -218,7 +218,7 @@ void mode_run(void)
             slot_pos(t, WL_SLOTS, &now);
 
             if (slot_rearm_due(cur)) {
-                node_rearm();
+                net_rearm();
             }
 
             cur = now.global;
@@ -265,7 +265,7 @@ void mode_run(void)
         /* 1. Fetch requests. */
         uint32_t word;
 
-        while (node_receive(&word)) {
+        while (net_receive(&word)) {
             const uint32_t payload = word & ((1u << PAYLOAD_BITS) - 1u);
 
             if (cur < 0 ||
@@ -279,7 +279,7 @@ void mode_run(void)
                 if (first_err < 0) {
                     first_err   = (int32_t) (t32 - win.begin32);
                     diag_word   = word;
-                    diag_pc_err = node_pcs();
+                    diag_pc_err = net_diag();
                 }
                 continue;
             }
@@ -329,9 +329,9 @@ void mode_run(void)
         /* 2. Inject a due response. */
         if (q_count &&
             (int32_t) (t32 - q_due[q_head]) >= 0 &&
-            !node_inject_full()) {
+            !net_inject_full()) {
 
-            node_inject(resp_tpl |
+            net_inject(resp_tpl |
                         (wl_response_payload(NODE_ADDRESS,
                                              q_seq[q_head])
                          << resp_shift));

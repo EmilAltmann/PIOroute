@@ -140,7 +140,7 @@ void mode_run(void)
 
             slot_pos(time_us_64() - t0, total, &now);
             if (slot_rearm_due(cur)) {
-                source_rearm();
+                net_rearm();
             }
 
             cur    = now.global;
@@ -197,7 +197,7 @@ void mode_run(void)
         for (uint f = 0; f < nfeeds; ++f) {
             const uint link = f_link[f];
 
-            if (!source_link_free(link)) {
+            if (!net_link_free(link)) {
                 st.full++;
                 continue;
             }
@@ -225,7 +225,7 @@ void mode_run(void)
                         << (TOKEN_BITS * CUBE_DIMENSIONS));
             }
 
-            source_send(link, word);
+            net_send(link, word);
 
             seq[stream]++;
             st.sent[stream]++;

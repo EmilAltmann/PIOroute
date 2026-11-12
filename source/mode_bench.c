@@ -130,7 +130,7 @@ void mode_run(void)
             slot_pos(time_us_64() - t0, BENCH_PATHS, &now);
 
             if (slot_rearm_due(cur)) {
-                source_rearm();
+                net_rearm();
             }
 
             cur = now.global;
@@ -158,12 +158,12 @@ void mode_run(void)
          * did not keep up instead, and the measured rate is not that
          * of the network. That is why the value is in the report.
          */
-        if (!source_link_free(dim)) {
+        if (!net_link_free(dim)) {
             st.full++;
             continue;
         }
 
-        source_send(dim, bench_build(&path,
+        net_send(dim, bench_build(&path,
                                      bench_payload(SOURCE_ADDRESS,
                                                    st.sent)));
         st.sent++;

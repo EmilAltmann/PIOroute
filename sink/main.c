@@ -38,7 +38,7 @@ int main(void)
                LINK_SELECT(d), LINK_READY(d));
     }
 
-    sink_init();
+    net_init();
 
     printf("Ready.\n");
 
