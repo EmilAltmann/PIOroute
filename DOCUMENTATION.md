@@ -452,7 +452,9 @@ the first runs only 2 of 6 pulses with SELECT set had an effect.
 From the moment of the fault on, the node therefore waits up to 5 ms
 (`FAULT_WAIT_US`) for an output with SELECT and READY both high and
 pulses right then; check and pulse run with interrupts off. If no
-receiver gets ready, it pulses anyway when the time is up. The
+receiver gets ready, it pulses anyway when the time is up. With the
+condition 83 of 111 pulses had an effect (75 %, before: 37-39 % of the
+pulses with SELECT set); every pulse found a ready receiver. The
 `WLNODE` line of the node carries `fault=1`, the SELECT lines
 (`fault_sel`) and `fault_ready=1|0`. The node only changes a pin it
 drives anyway, so there is never a second driver on the line.
@@ -1229,7 +1231,13 @@ program caught both without losing measurements.
       consecutive faulty slots -> a fault carries over, `pc_end` shows
       where. 12 h with and without rearm (2026-11-11/12): no fault at
       all, so the question stays open; therefore deliberate faults with
-      `CUBE_FAULT` (section 4, 2026-11-12).
+      `CUBE_FAULT` (section 4, 2026-11-12). Result for `extra` (+1 bit)
+      on `0100 -> 1100`: every hit cost 1-2 packets in its slot, the
+      following slot was error-free -- with rearm 61 of 61, without
+      rearm 74 of 74 and, with the READY condition, 83 of 83. The
+      framing recovers at the next packet by itself; no state machine
+      hung. Open: a lost strobe (`drop`, -1 bit), where the receiver
+      waits in the middle of a packet.
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.
