@@ -68,6 +68,7 @@ transit/       firmware of the transit nodes (one code, address by define)
   main.c           startup
   node_hw.c/.h     hardware: router, input stages, injector
   mode_*.c         one file per test mode
+  fault.h          fault injection: extra strobe pulse (CUBE_FAULT)
   input_stage.pio  input stage (PIO0)
   injector.pio     injector / token passer (PIO0)
   cube_router.pio  router (PIO1)
@@ -428,6 +429,29 @@ into the next ones (8.6). The rearm after the lead time stays, because
 the boards do not boot at exactly the same moment and a booting board
 can send glitches into a neighbour that is already running.
 
+### Fault injection (`transit/fault.h`, `CUBE_FAULT`)
+
+To see what a framing fault does, without waiting for one at ~1e-9 per
+packet, one transit node can produce it itself. With
+`CUBE_FAULT=0100:extra:4` node `0100` inverts its output strobe on the
+pad (IO_BANK0 `OUTOVER`) for a few cycles in the middle of the send
+window of every 4th slot (slot numbers 0, 4, 8, ... since the reset).
+The override acts behind the PIO; the router state machine does not
+notice anything. The receiver sees a pulse as wide as a real strobe
+and shifts in one bit that was never sent: from then on it is one bit
+ahead of the sender (`extra`, +1 bit).
+
+All outputs of a transit node share one strobe pin (GPIO 27), so the
+pulse hits the receiver whose SELECT is set at that moment. If none is
+set, no packet is under way and the pulse goes unnoticed; the node
+reports the SELECT lines at the pulse (`fault_sel` in its `WLNODE`
+line, next to `fault=1`). The node only changes a pin it drives anyway,
+so there is never a second driver on the line.
+
+Only in the workload; all other nodes and builds without the option are
+unchanged (same machine code). The `VERSION` line carries
+`fault=0100:extra:4`. Analysis: `longrun.py --fault` (8.6).
+
 ---
 
 ## 5. Packets and routing
@@ -567,6 +591,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_WL_BALANCED_ONLY` | `OFF`     | balanced table only |
 | `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
 | `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
+| `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -765,7 +790,7 @@ tools call it.
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
-(`CUBE_REARM=OFF`).
+(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`).
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
@@ -844,13 +869,14 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | Option             | Default  | Effect |
 |--------------------|----------|--------|
 | `--hours H`        | 0        | planned duration, 0 = until Ctrl+C |
-| `--error-reset N`  | 2        | reset after N faulty slots in a row |
+| `--error-reset N`  | 2        | reset after N faulty slots in a row; with `--fault` 3 * N |
 | `--max-epoch MIN`  | 30       | scheduled reset (precaution against drift) |
 | `--max-skew-ms`    | 75       | largest span of the slot boundaries of all boards |
 | `--flash`          | off      | build the workload firmware first and flash all boards |
 | `--targets MASK`   | `0x7FFE` | targets of the requests, checked against the firmware |
 | `--route R`        | `both`   | `both`, `e-cube` or `balanced`, also checked |
 | `--no-rearm`       | off      | firmware with `CUBE_REARM=OFF`, built so with `--flash`, otherwise checked against the `VERSION` lines |
+| `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
 Reset triggers:
@@ -873,6 +899,20 @@ Output:
 
 Runs of the earlier German version (`bericht.md`, `ereignisse.log`,
 `roh/`, German columns in `slots.csv`) can still be analyzed.
+
+**Fault injection:** with `--fault` the report gets a section of its
+own. Every slot with a pulse opens a *chain*: the number of faulty
+slots in a row from the pulse on. 0 = the pulse went unnoticed (e.g. no
+packet under way), 1 = the fault stayed within its slot, more = it
+carried over into the following slots. A chain still faulty at the
+next pulse or a reset is counted separately; faulty slots outside a
+chain count as spontaneous. `slots.csv` has a column `fault` with the
+SELECT lines at the pulse. Example, with and without rearm:
+
+```bash
+python3 tools/longrun.py --flash --targets 0x1800 --route e-cube --fault 0100:extra:4 --hours 1 --dir measurements/fault-rearm-on
+python3 tools/longrun.py --flash --targets 0x1800 --route e-cube --fault 0100:extra:4 --no-rearm --hours 1 --dir measurements/fault-rearm-off
+```
 
 **Clock skew:** measured is the arrival time of the slot reports at
 the PC. Right after the reset all nodes lag the source by about 33 ms
@@ -1177,7 +1217,9 @@ program caught both without losing measurements.
       phase 1 (`--targets 0x1800 --route e-cube`), with and without
       rearm. Isolated faulty slots -> the rearm is not needed;
       consecutive faulty slots -> a fault carries over, `pc_end` shows
-      where.
+      where. 12 h with and without rearm (2026-11-11/12): no fault at
+      all, so the question stays open; therefore deliberate faults with
+      `CUBE_FAULT` (section 4, 2026-11-12).
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.

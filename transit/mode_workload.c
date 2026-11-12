@@ -8,6 +8,7 @@
 #include "workload.h"
 #include "report.h"
 #include "node_hw.h"
+#include "fault.h"
 
 /**
  * @file transit/mode_workload.c
@@ -23,6 +24,10 @@
  *      with a random due time
  *   2. inject the oldest due response, if the injector has room
  *   3. account and rearm at the slot boundary
+ *
+ * With CUBE_FAULT the injecting node in addition gives its output
+ * strobe an extra pulse in the middle of every FAULT_EVERY-th slot
+ * (fault.h).
  *
  * Meanwhile the PIO forwards whatever only passes through -- without
  * the CPU. That is exactly where the competition arises: the injector
@@ -63,7 +68,21 @@ typedef struct {
     uint32_t word;
     uint32_t pc_err;              /**< program counters at the first error (node_pcs()) */
     uint32_t pc_end;              /**< program counters at the end of the slot (node_pcs()) */
+#if FAULT_HERE
+    uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
+    uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
+#endif
 } report_t;
+
+/*
+ * The injecting node appends its fault fields to the WLNODE line; all
+ * others end it right away.
+ */
+#if FAULT_HERE
+#define WLNODE_EOL ""                 /**< end of the WLNODE line before the fault fields */
+#else
+#define WLNODE_EOL "\n"               /**< end of the WLNODE line */
+#endif
 
 static report_t          report;      /**< storage of the latest slot report */
 static volatile uint32_t report_seq;  /**< number of the latest report */
@@ -90,7 +109,7 @@ static void core1_main(void)
                    "responses=%lu dropped=%lu open=%lu "
                    "wait_mean=%lu wait_max=%lu queue_max=%lu "
                    "stray=%lu stray_targets=%04lx first_error_us=%ld "
-                   "word=%08lx pc_error=%08lx pc_end=%08lx\n",
+                   "word=%08lx pc_error=%08lx pc_end=%08lx" WLNODE_EOL,
                    (unsigned) r.slot, (unsigned) r.pass, here,
                    wl_strategy_name(wl_strategy(r.slot)),
                    (unsigned long) wl_rate[wl_level(r.slot)],
@@ -110,6 +129,10 @@ static void core1_main(void)
                    (unsigned long) r.word,
                    (unsigned long) r.pc_err,
                    (unsigned long) r.pc_end);
+#if FAULT_HERE
+            printf(" fault=%lu fault_sel=%lx\n",
+                   (unsigned long) r.faults, (unsigned long) r.fault_sel);
+#endif
         }
 
         tight_loop_contents();
@@ -139,6 +162,12 @@ void mode_run(void)
     uint32_t stray_req = 0;
     int32_t  firstseq = -1;
     int32_t  first_err = -1;
+
+#if FAULT_HERE
+    bool     fault_pending = false;
+    uint64_t fault_at = 0;
+    uint32_t faults = 0, fault_sel = 0;
+#endif
 
     printf("Workload: %u slots, processing time 0..%u us, "
            "injector SM %u, marker %x.\n",
@@ -171,6 +200,10 @@ void mode_run(void)
                     .word      = diag_word,
                     .pc_err    = diag_pc_err,
                     .pc_end    = node_pcs(),
+#if FAULT_HERE
+                    .faults    = faults,
+                    .fault_sel = fault_sel,
+#endif
                 };
                 REPORT_PUBLISH(report, report_seq, r);
             }
@@ -198,8 +231,23 @@ void mode_run(void)
             }
 
             slot_window(0, now.global, &win);
+
+#if FAULT_HERE
+            faults = 0; fault_sel = 0;
+            fault_pending = fault_due(cur);
+            fault_at = fault_time(&win);
+#endif
             continue;
         }
+
+#if FAULT_HERE
+        /* Deliberate framing fault (fault.h). */
+        if (fault_pending && t >= fault_at) {
+            fault_sel = fault_pulse();
+            faults++;
+            fault_pending = false;
+        }
+#endif
 
         /* 1. Fetch requests. */
         uint32_t word;

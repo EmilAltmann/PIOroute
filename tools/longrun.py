@@ -4,7 +4,7 @@
     python3 tools/longrun.py [--hours H] [--error-reset N]
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
-                             [--flash] [--dir DIRECTORY]
+                             [--fault NODE:extra:N] [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -14,6 +14,14 @@ after the lead time, not at every slot boundary (CUBE_REARM=OFF): then
 it shows whether a fault stays within its slot or carries over into
 the following ones (consecutive faulty slots, reset reason "faulty
 slots in a row").
+
+--fault NODE:extra:N runs it with firmware in which NODE gives its
+output strobe an extra pulse in the middle of every N-th slot
+(CUBE_FAULT, transit/fault.h): a deliberate framing fault. The report
+then counts per pulse how many slots in a row were faulty -- 0: the
+pulse went unnoticed, 1: the fault stayed within its slot, more: it
+carried over. With --fault, --error-reset defaults to 3 * N, so that a
+fault carrying over is measured instead of being cut off right away.
 
 What the program does
 ---------------------
@@ -29,7 +37,8 @@ What the program does
   and sink (WLRX) are matched against each other.
 
 * It resets the cube by itself when
-    - N slots in a row were faulty (--error-reset, default 2; a single
+    - N slots in a row were faulty (--error-reset, default 2, with
+      --fault 3 * N; a single
       error is cleaned up by the rearm at the start of the slot anyway,
       or with --no-rearm by the framing itself -- whether that works is
       a finding in itself),
@@ -312,6 +321,15 @@ class LongRun:
         self.node_queue = collections.Counter()
         self.error_slots = collections.deque(maxlen=20)
         self.events = collections.deque(maxlen=40)
+
+        # Fault injection (--fault): pulses, and per pulse the number of
+        # faulty slots in a row from the pulse on ("chain").
+        self.fault_node = args.fault.split(":")[0] if args.fault else None
+        self.n_pulses = self.n_pulses_idle = 0
+        self.chain = None            # length of the open chain, None = none open
+        self.chains = collections.Counter()       # length -> count
+        self.chains_cut = collections.Counter()   # cut off by pulse or reset
+        self.n_spontaneous = 0       # faulty slots outside a chain
         self.last_report = 0
 
         self.event_log = open(self.dir / "events.log", "a", buffering=1)
@@ -323,7 +341,7 @@ class LongRun:
                  "status", "sent", "responses", "responses_s"]
                 + [k for k, _ in ERROR_KINDS]
                 + ["wait_max_us", "queue_max", "backlog_us",
-                   "skew_span_ms", "missing", "first_error"])
+                   "skew_span_ms", "missing", "first_error", "fault"])
 
     # ---------------- Events ----------------
 
@@ -505,7 +523,7 @@ class LongRun:
 
         If a board reports a different identification than the others,
         that is logged as an event. If its rearm setting does not match
-        --no-rearm, the test ends.
+        --no-rearm, or its fault injection --fault, the test ends.
 
         Args:
             b: The board.
@@ -516,6 +534,11 @@ class LongRun:
             self.stop(f"board {b.addr} rearms "
                       f"{'only after the lead time' if no_rearm else 'every slot'}, "
                       f"expected {'only after the lead time' if self.args.no_rearm else 'every slot'}"
+                      f" -- start again with --flash")
+            return
+        if f.get("fault", "") != self.args.fault:
+            self.stop(f"board {b.addr} has fault injection "
+                      f"'{f.get('fault', '')}', expected '{self.args.fault}'"
                       f" -- start again with --flash")
             return
         new = build_id(f)
@@ -539,6 +562,7 @@ class LongRun:
             t: Point in time (time.monotonic()).
         """
         self.close_epoch(reason)
+        self.close_chain(cut=True)
         self.resets[kind] += 1
         self.reset_list.append((now(), self.epoch, reason))
         self.epoch += 1
@@ -837,6 +861,8 @@ class LongRun:
             if self.prev_error:
                 self.n_self_healed += 1
 
+        pulse = self.fault_slot(parts, faulty)
+
         self.csv.writerow(
             [now(), *key, route, offered,
              "error" if faulty else "ok", q["sent"], total,
@@ -845,10 +871,64 @@ class LongRun:
             + [wait, queue, backlog,
                "" if span is None else round(span * 1000, 1),
                " ".join(missing),
-               first_errors[0][1] if first_errors else ""])
+               first_errors[0][1] if first_errors else "",
+               "" if pulse is None else pulse])
         self.csv_file.flush()
 
         self.after_slot(missing, span, faulty)
+
+    def fault_slot(self, parts, faulty):
+        """Account a slot for the fault injection (--fault).
+
+        A slot in which the injecting node reports a pulse opens a new
+        chain; every faulty slot right after it extends the chain, the
+        first error-free one closes it. Faulty slots outside a chain
+        count as spontaneous.
+
+        Args:
+            parts: Dict address -> (fields of the report, arrival time).
+            faulty: Did the slot have errors?
+
+        Returns:
+            The SELECT lines at the pulse as text (e.g. '0x2', '0x0' =
+            no packet under way), or None without a pulse in this slot.
+        """
+        if not self.fault_node:
+            return None
+        n = parts.get(self.fault_node, (None,))[0]
+        if n is not None and int(n.get("fault", 0)) > 0:
+            self.close_chain(cut=True)
+            self.n_pulses += 1
+            sel = int(n.get("fault_sel", "0"), 16)
+            if sel == 0:
+                self.n_pulses_idle += 1
+            self.chain = 1 if faulty else 0
+            if not faulty:
+                self.close_chain()
+            return f"0x{sel:x}"
+        if self.chain is not None:
+            if faulty:
+                self.chain += 1
+            else:
+                self.close_chain()
+        elif faulty:
+            self.n_spontaneous += 1
+        return None
+
+    def close_chain(self, cut=False):
+        """Close the open fault chain, if there is one, and count it.
+
+        Args:
+            cut: The chain ends without an error-free slot -- by the next
+                pulse or a reset; it is counted separately.
+        """
+        if self.chain is None:
+            return
+        if cut:
+            self.chains_cut[self.chain] += 1
+        else:
+            self.chains[self.chain] += 1
+        self.chain = None
 
     def after_slot(self, missing, span, faulty):
         """Decide after every slot whether to reset.
@@ -917,7 +997,8 @@ class LongRun:
           f"in a row, epoch at most {self.args.max_epoch} min, "
           f"clock skew at most {self.args.max_skew_ms} ms, "
           f"measurement window {WINDOW_S * 1000:.0f} ms per slot, "
-          f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}")
+          f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}"
+          + (f", fault injection {self.args.fault}" if self.args.fault else ""))
         w("")
 
         w("## Overall balance\n")
@@ -940,6 +1021,33 @@ class LongRun:
           f"{self.max_backlog} us |")
         w(f"| resets in total | {sum(self.resets.values())} |")
         w("")
+
+        if self.args.fault:
+            node, _, every = self.args.fault.split(":")
+            w("## Fault injection\n")
+            w(f"Node {node} gives its output strobe an extra pulse in every "
+              f"{every}th slot. Chain = faulty slots in a row from the pulse "
+              f"on: 0 = pulse unnoticed, 1 = fault stayed within its slot, "
+              f"more = carried over into the following slots.\n")
+            w("| | |")
+            w("|---|---:|")
+            w(f"| pulses | {self.n_pulses} |")
+            w(f"| of which with no packet under way (SELECT = 0) | "
+              f"{self.n_pulses_idle} |")
+            for n in sorted(set(self.chains) | set(self.chains_cut)):
+                label = {0: "chain 0 (unnoticed)",
+                         1: "chain 1 (only the slot of the pulse)"}.get(
+                             n, f"chain {n} (carried over into {n - 1} more)")
+                if self.chains[n]:
+                    w(f"| {label} | {self.chains[n]} |")
+                if self.chains_cut[n]:
+                    w(f"| {label}, still faulty at the next pulse or reset | "
+                      f"{self.chains_cut[n]} |")
+            if self.chain is not None:
+                w(f"| chain still open | {self.chain} slot(s) |")
+            w(f"| faulty slots outside a chain (spontaneous) | "
+              f"{self.n_spontaneous} |")
+            w("")
 
         w("## Resets by reason\n")
         w("| reason | count |")
@@ -1103,8 +1211,9 @@ def main():
     ap = argparse.ArgumentParser(description="Long-run test in workload mode")
     ap.add_argument("--hours", type=float, default=0,
                     help="planned duration, 0 = until Ctrl+C (default)")
-    ap.add_argument("--error-reset", type=int, default=2,
-                    help="reset after this many faulty slots in a row (default 2)")
+    ap.add_argument("--error-reset", type=int, default=None,
+                    help="reset after this many faulty slots in a row "
+                         "(default 2, with --fault 3 * N)")
     ap.add_argument("--max-epoch", type=float, default=30,
                     help="minutes until the scheduled reset (default 30)")
     ap.add_argument("--max-skew-ms", type=float, default=75,
@@ -1120,13 +1229,26 @@ def main():
     ap.add_argument("--no-rearm", action="store_true",
                     help="firmware rearms its state machines only after the lead "
                          "time, not every slot; checked against the firmware")
+    ap.add_argument("--fault", default="", metavar="NODE:extra:N",
+                    help="firmware in which NODE gives its output strobe an "
+                         "extra pulse in every N-th slot (e.g. 0100:extra:4); "
+                         "checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))
     args = ap.parse_args()
+    if args.fault:
+        parts = args.fault.split(":")
+        if (len(parts) != 3 or parts[0] not in [addr(x) for x in T]
+                or parts[1] != "extra" or not parts[2].isdigit()
+                or int(parts[2]) < 1):
+            sys.exit("--fault: NODE:extra:N with a transit node, e.g. 0100:extra:4")
+    if args.error_reset is None:
+        args.error_reset = 3 * int(args.fault.split(":")[2]) if args.fault else 2
 
     if args.flash:
         if not firmware.deploy("workload", targets=args.targets,
-                               route=args.route, rearm=not args.no_rearm):
+                               route=args.route, rearm=not args.no_rearm,
+                               fault=args.fault):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

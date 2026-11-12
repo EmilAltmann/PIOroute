@@ -76,6 +76,12 @@ endif()
 # faults are not cleaned up at the next slot (common/slot.h).
 option(CUBE_REARM "Rearm the state machines at every slot boundary" ON)
 
+# Fault injection (workload only): one transit node gives its output
+# strobe an extra pulse in the middle of every n-th slot, so that the
+# receiver is one bit ahead of the sender (transit/fault.h). Value
+# "node:kind:every", e.g. "0100:extra:4"; empty = off.
+set(CUBE_FAULT "" CACHE STRING "Fault injection: node:extra:every (e.g. 0100:extra:4), or empty")
+
 # ============================================================
 # Where the debug output goes
 # ============================================================
@@ -106,6 +112,25 @@ else()
     set(CUBE_MODE bench)
 endif()
 message(STATUS "Test mode: ${CUBE_MODE}")
+
+if(NOT CUBE_FAULT STREQUAL "")
+    if(NOT CUBE_FAULT MATCHES "^([01][01][01][01]):(extra):([1-9][0-9]*)$")
+        message(FATAL_ERROR "CUBE_FAULT: node:extra:every like 0100:extra:4, or empty")
+    endif()
+    set(_fault_node_bits "${CMAKE_MATCH_1}")
+    set(CUBE_FAULT_EVERY "${CMAKE_MATCH_3}")
+    set(CUBE_FAULT_NODE 0)
+    foreach(i RANGE 0 3)
+        string(SUBSTRING "${_fault_node_bits}" ${i} 1 bit)
+        math(EXPR CUBE_FAULT_NODE "${CUBE_FAULT_NODE} * 2 + ${bit}")
+    endforeach()
+    if(CUBE_FAULT_NODE EQUAL 0 OR CUBE_FAULT_NODE EQUAL 15)
+        message(FATAL_ERROR "CUBE_FAULT: only a transit node can inject faults")
+    endif()
+    if(NOT CUBE_MODE STREQUAL "workload")
+        message(FATAL_ERROR "CUBE_FAULT: only in the workload (CUBE_WORKLOAD=ON)")
+    endif()
+endif()
 
 # ------------------------------------------------------------
 # Firmware identification: commit and test mode options
@@ -157,6 +182,9 @@ endif()
 if(NOT CUBE_REARM)
     string(APPEND CUBE_BUILD_INFO " rearm=off")
 endif()
+if(NOT CUBE_FAULT STREQUAL "")
+    string(APPEND CUBE_BUILD_INFO " fault=${CUBE_FAULT}")
+endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
 # Common frame of every firmware: mode file, common headers, mode
@@ -187,6 +215,11 @@ function(cube_firmware target)
 
     if(NOT CUBE_REARM)
         target_compile_definitions(${target} PRIVATE SLOT_REARM=0)
+    endif()
+
+    if(NOT CUBE_FAULT STREQUAL "")
+        target_compile_definitions(${target} PRIVATE
+            FAULT_NODE=${CUBE_FAULT_NODE}u FAULT_EVERY=${CUBE_FAULT_EVERY}u)
     endif()
 
     if(CUBE_LOG_USB)

@@ -4,6 +4,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
 
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
+                        [--fault NODE:extra:N]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -93,7 +94,7 @@ def build_env():
 
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
-          rearm=True, log=print):
+          rearm=True, fault="", log=print):
     """Build the firmware, all test mode options set explicitly.
 
     Args:
@@ -104,6 +105,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         rot: Workload: rotate the dimensions, 0..3.
         rearm: Rearm the state machines at every slot boundary; False
             only at the end of the lead time (all modes).
+        fault: Workload: fault injection 'node:extra:every', e.g.
+            '0100:extra:4'; empty = off (transit/fault.h).
         log: Output function for progress and errors.
 
     Returns:
@@ -117,6 +120,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_WL_ECUBE_ONLY={'ON' if route == 'e-cube' else 'OFF'}",
         f"-DCUBE_WL_BALANCED_ONLY={'ON' if route == 'balanced' else 'OFF'}",
         f"-DCUBE_REARM={'ON' if rearm else 'OFF'}",
+        f"-DCUBE_FAULT={fault}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -124,6 +128,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
                    "nodetest": f"node test {dut}"}[mode]
     if not rearm:
         description += ", without rearm"
+    if fault:
+        description += f", fault {fault}"
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -608,7 +614,7 @@ def deploy(mode="bench", addresses=None, log=print, **build_options):
         addresses: List of addresses; None means all 16.
         log: Output function.
         **build_options: Further arguments for build() (dut, targets,
-            route, rot, rearm).
+            route, rot, rearm, fault).
 
     Returns:
         True if building and flashing all boards succeeded.
@@ -641,6 +647,9 @@ def _build_options(ap):
     ap.add_argument("--no-rearm", action="store_true",
                     help="rearm the state machines only after the lead time, "
                          "not at every slot boundary (all modes)")
+    ap.add_argument("--fault", default="", metavar="NODE:extra:N",
+                    help="workload: NODE gives its output strobe an extra "
+                         "pulse in every N-th slot, e.g. 0100:extra:4")
 
 
 def _addresses(values):
@@ -690,7 +699,7 @@ def main():
         mode = ("nodetest" if args.nodetest else
                 "workload" if args.workload else "bench")
         opts = dict(dut=args.nodetest or "all", targets=args.targets,
-                    route=args.route, rot=args.rot, rearm=not args.no_rearm)
+                    route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault)
         if args.command == "build":
             return 0 if build(mode, **opts) else 1
         ok = deploy(mode, _addresses(args.addresses), **opts)
