@@ -71,6 +71,7 @@ typedef struct {
 #if FAULT_HERE
     uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
     uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
+    uint32_t fault_ready;         /**< 1: the selected receiver was waiting for a strobe */
 #endif
 } report_t;
 
@@ -130,8 +131,9 @@ static void core1_main(void)
                    (unsigned long) r.pc_err,
                    (unsigned long) r.pc_end);
 #if FAULT_HERE
-            printf(" fault=%lu fault_sel=%lx\n",
-                   (unsigned long) r.faults, (unsigned long) r.fault_sel);
+            printf(" fault=%lu fault_sel=%lx fault_ready=%lu\n",
+                   (unsigned long) r.faults, (unsigned long) r.fault_sel,
+                   (unsigned long) r.fault_ready);
 #endif
         }
 
@@ -166,13 +168,17 @@ void mode_run(void)
 #if FAULT_HERE
     bool     fault_pending = false;
     uint64_t fault_at = 0;
-    uint32_t faults = 0, fault_sel = 0;
+    uint32_t faults = 0, fault_sel = 0, fault_ready = 0;
 #endif
 
     printf("Workload: %u slots, processing time 0..%u us, "
            "injector SM %u, marker %x.\n",
            (unsigned) WL_SLOTS, (unsigned) WL_DELAY_MAX_US,
            input_count, (unsigned) NODE_ADDRESS);
+
+#if FAULT_HERE
+    fault_init();
+#endif
 
     multicore_launch_core1(core1_main);
 
@@ -203,6 +209,7 @@ void mode_run(void)
 #if FAULT_HERE
                     .faults    = faults,
                     .fault_sel = fault_sel,
+                    .fault_ready = fault_ready,
 #endif
                 };
                 REPORT_PUBLISH(report, report_seq, r);
@@ -233,7 +240,7 @@ void mode_run(void)
             slot_window(0, now.global, &win);
 
 #if FAULT_HERE
-            faults = 0; fault_sel = 0;
+            faults = 0; fault_sel = 0; fault_ready = 0;
             fault_pending = fault_due(cur);
             fault_at = fault_time(&win);
 #endif
@@ -243,9 +250,15 @@ void mode_run(void)
 #if FAULT_HERE
         /* Deliberate framing fault (fault.h). */
         if (fault_pending && t >= fault_at) {
-            fault_sel = fault_pulse();
-            faults++;
-            fault_pending = false;
+            const fault_result_t f =
+                fault_try(t >= fault_at + FAULT_WAIT_US);
+
+            if (f.done) {
+                fault_sel   = f.sel;
+                fault_ready = f.ready;
+                faults++;
+                fault_pending = false;
+            }
         }
 #endif
 

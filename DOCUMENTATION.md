@@ -442,11 +442,20 @@ and shifts in one bit that was never sent: from then on it is one bit
 ahead of the sender (`extra`, +1 bit).
 
 All outputs of a transit node share one strobe pin (GPIO 27), so the
-pulse hits the receiver whose SELECT is set at that moment. If none is
-set, no packet is under way and the pulse goes unnoticed; the node
-reports the SELECT lines at the pulse (`fault_sel` in its `WLNODE`
-line, next to `fault=1`). The node only changes a pin it drives anyway,
-so there is never a second driver on the line.
+pulse hits the receiver whose SELECT is set at that moment -- if that
+receiver is waiting for a strobe right then. Its READY line shows it:
+the input stage holds READY high exactly while it waits for the next
+strobe. With SELECT set but READY low the router is still waiting for
+the receiver, and the pulse goes unnoticed, just as without SELECT. In
+the first runs only 2 of 6 pulses with SELECT set had an effect.
+
+From the moment of the fault on, the node therefore waits up to 5 ms
+(`FAULT_WAIT_US`) for an output with SELECT and READY both high and
+pulses right then; check and pulse run with interrupts off. If no
+receiver gets ready, it pulses anyway when the time is up. The
+`WLNODE` line of the node carries `fault=1`, the SELECT lines
+(`fault_sel`) and `fault_ready=1|0`. The node only changes a pin it
+drives anyway, so there is never a second driver on the line.
 
 Only in the workload; all other nodes and builds without the option are
 unchanged (same machine code). The `VERSION` line carries
@@ -907,7 +916,8 @@ packet under way), 1 = the fault stayed within its slot, more = it
 carried over into the following slots. A chain still faulty at the
 next pulse or a reset is counted separately; faulty slots outside a
 chain count as spontaneous. `slots.csv` has a column `fault` with the
-SELECT lines at the pulse. Example, with and without rearm:
+SELECT lines at the pulse, plus `ready` if the receiver was waiting for
+a strobe. Example, with and without rearm:
 
 ```bash
 python3 tools/longrun.py --flash --targets 0x1800 --route e-cube --fault 0100:extra:4 --hours 1 --dir measurements/fault-rearm-on

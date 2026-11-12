@@ -34,9 +34,18 @@
  *
  * All outputs of a transit node share the one strobe pin
  * (PIN_OUT_STROBE). The pulse thus hits the receiver whose SELECT is
- * set at that moment; if none is set, no packet is under way and the
- * pulse goes unnoticed. The node therefore reports the SELECT lines at
- * the moment of the pulse (fault_sel in the WLNODE line).
+ * set at that moment -- but only if that receiver is waiting for a
+ * strobe right then. Its READY line tells: the input stage holds it
+ * high exactly while it waits for the next strobe of a packet. With
+ * SELECT set but READY low, the router is still waiting for the
+ * receiver, and a pulse goes unnoticed, just as without SELECT.
+ *
+ * From the moment of the fault on, the node therefore waits up to
+ * FAULT_WAIT_US for an output with SELECT and READY both high, and
+ * pulses right then. If none comes, it pulses anyway when the time is
+ * up, so that every FAULT_EVERY-th slot still gets its pulse. It
+ * reports the SELECT lines and whether the receiver was ready
+ * (fault_sel, fault_ready in the WLNODE line).
  *
  * The node only changes a pin it drives anyway: there is never a
  * second driver on the line. Inputs are not touched.
@@ -49,6 +58,10 @@
 #define FAULT_HERE 1                  /**< 1: this node injects faults (set by CMake) */
 #else
 #define FAULT_HERE 0                  /**< 1: this node injects faults (set by CMake) */
+#endif
+
+#ifndef FAULT_WAIT_US
+#define FAULT_WAIT_US 5000u           /**< Longest wait for a ready receiver in us */
 #endif
 
 #ifndef FAULT_PULSE_CYCLES
@@ -85,32 +98,88 @@ static inline uint64_t fault_time(const slot_win_t *w)
 }
 
 /**
- * @brief Give the output strobe one extra pulse.
- *
- * Both register values are prepared beforehand, so that the pulse only
- * lasts from one write to the next plus FAULT_PULSE_CYCLES. Interrupts
- * are off for that short time, so that no USB interrupt stretches it.
- *
- * @return The SELECT lines (bit 0 = first output) just before the
- *         pulse; 0 means no packet was under way.
+ * @brief Result of a fault attempt.
  */
-static inline uint32_t fault_pulse(void)
+typedef struct {
+    bool     done;                /**< pulse given */
+    uint32_t sel;                 /**< SELECT lines at the pulse (bit 0 = first output) */
+    bool     ready;               /**< the selected receiver was waiting for a strobe */
+} fault_result_t;
+
+/** Per output: its SELECT and the READY of its receiver as a GPIO mask (fault_init()). */
+static uint32_t fault_mask[CUBE_DIMENSIONS];
+
+/**
+ * @brief Prepare the pin masks; once, after node_topology().
+ *
+ * Done beforehand, so that the check right before the pulse costs only
+ * a few cycles.
+ */
+static inline void fault_init(void)
+{
+    for (uint i = 0; i < CUBE_DIMENSIONS; ++i) {
+        fault_mask[i] = (i < output_count)
+            ? (1u << (PIN_SEL_BASE + i)) | (1u << LINK_READY(output_dim[i]))
+            : 0u;
+    }
+}
+
+/**
+ * @brief Is a selected receiver waiting for a strobe?
+ *
+ * @param pins All GPIO levels (gpio_get_all()).
+ * @return true if for one output both SELECT and the receiver's READY
+ *         are high.
+ */
+static inline bool fault_receiver_ready(uint32_t pins)
+{
+    for (uint i = 0; i < CUBE_DIMENSIONS; ++i) {
+        if (fault_mask[i] && (pins & fault_mask[i]) == fault_mask[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Give the output strobe one extra pulse, once a receiver is ready.
+ *
+ * Called over and over from the moment of the fault on; fault_init()
+ * must have run. Pulses as soon
+ * as a selected receiver is waiting for a strobe, or unconditionally
+ * once @p force is set (the waiting time is up).
+ *
+ * Check and pulse happen with interrupts off, so that no USB interrupt
+ * comes between them or stretches the pulse. Both register values are
+ * prepared beforehand: the pulse lasts from one write to the next plus
+ * FAULT_PULSE_CYCLES.
+ *
+ * @param force Pulse even without a ready receiver.
+ * @return done = false if nothing happened (call again).
+ */
+static inline fault_result_t fault_try(bool force)
 {
     io_rw_32 *const ctrl = &io_bank0_hw->io[PIN_OUT_STROBE].ctrl;
     const uint32_t normal = *ctrl;
     const uint32_t invert =
         (normal & ~IO_BANK0_GPIO0_CTRL_OUTOVER_BITS) |
         ((uint32_t) GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_OUTOVER_LSB);
+    fault_result_t r = { false, 0, false };
 
     const uint32_t irq = save_and_disable_interrupts();
-    const uint32_t sel = (gpio_get_all() >> PIN_SEL_BASE) & 0x7u;
+    const uint32_t pins = gpio_get_all();
 
-    *ctrl = invert;
-    busy_wait_at_least_cycles(FAULT_PULSE_CYCLES);
-    *ctrl = normal;
+    r.ready = fault_receiver_ready(pins);
+    if (r.ready || force) {
+        *ctrl = invert;
+        busy_wait_at_least_cycles(FAULT_PULSE_CYCLES);
+        *ctrl = normal;
+        r.done = true;
+        r.sel  = (pins >> PIN_SEL_BASE) & 0x7u;
+    }
 
     restore_interrupts(irq);
-    return sel;
+    return r;
 }
 
 #endif /* FAULT_H */

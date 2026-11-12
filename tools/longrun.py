@@ -326,6 +326,7 @@ class LongRun:
         # faulty slots in a row from the pulse on ("chain").
         self.fault_node = args.fault.split(":")[0] if args.fault else None
         self.n_pulses = self.n_pulses_idle = 0
+        self.n_pulses_ready = None   # pulses with a ready receiver; None = not reported
         self.chain = None            # length of the open chain, None = none open
         self.chains = collections.Counter()       # length -> count
         self.chains_cut = collections.Counter()   # cut off by pulse or reset
@@ -891,7 +892,9 @@ class LongRun:
 
         Returns:
             The SELECT lines at the pulse as text (e.g. '0x2', '0x0' =
-            no packet under way), or None without a pulse in this slot.
+            no packet under way), with ' ready' if the selected receiver
+            was waiting for a strobe -- or None without a pulse in this
+            slot.
         """
         if not self.fault_node:
             return None
@@ -902,10 +905,13 @@ class LongRun:
             sel = int(n.get("fault_sel", "0"), 16)
             if sel == 0:
                 self.n_pulses_idle += 1
+            ready = n.get("fault_ready")
+            if ready is not None:
+                self.n_pulses_ready = (self.n_pulses_ready or 0) + int(ready)
             self.chain = 1 if faulty else 0
             if not faulty:
                 self.close_chain()
-            return f"0x{sel:x}"
+            return f"0x{sel:x}" + (" ready" if ready == "1" else "")
         if self.chain is not None:
             if faulty:
                 self.chain += 1
@@ -1032,6 +1038,9 @@ class LongRun:
             w("| | |")
             w("|---|---:|")
             w(f"| pulses | {self.n_pulses} |")
+            if self.n_pulses_ready is not None:
+                w(f"| of which with the receiver waiting for a strobe "
+                  f"(SELECT and READY) | {self.n_pulses_ready} |")
             w(f"| of which with no packet under way (SELECT = 0) | "
               f"{self.n_pulses_idle} |")
             for n in sorted(set(self.chains) | set(self.chains_cut)):
