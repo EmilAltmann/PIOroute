@@ -24,7 +24,8 @@
 ; (the CPU delivers LOCAL itself); it would land on the PULL and drop
 ; the word.
 ;
-; Same bit loop as spi_source: four SM cycles per SCK half period.
+; Same bit loop as spi_source: four SM cycles per SCK half period,
+; DATA changes in the middle of the low phase.
 
 .program spi_master
 .side_set 1
@@ -52,7 +53,8 @@ public out_c:
 send:
     set x, 31           side 0
 bit:
-    out pins, 1         side 0 [3]
+    nop                 side 0 [1]  ; SCK low, data still the old bit
+    out pins, 1         side 0 [1]  ; new data in the middle of the low phase
     jmp x-- bit         side 1 [3]
     set pins, 0         side 0      ; CS released, SCK low
 .wrap

@@ -21,10 +21,12 @@
 ; and CS is low again. So the sender can never see a stale READY from
 ; the packet before.
 ;
-; Resynchronisation comes from CS: whatever happens to the bits of a
-; packet, the receiver starts the next one only at the next rising CS
-; edge. A bit too many or too few costs at most this packet and the
-; one it runs into.
+; Resynchronisation comes from CS, with one limit: after a packet the
+; receiver starts the next one only at the next rising CS edge, so an
+; extra SCK edge costs this packet. A MISSING edge (or a packet started
+; by a glitch) leaves the receiver waiting for bits with READY low; if
+; its sender then waits for that READY, nothing clocks any more and the
+; link is blocked until net_rearm(). Hence the glitch immunity below.
 
 ; ------------------------------------------------------------
 ; Receiver (sink inputs, transit inputs)
@@ -38,6 +40,16 @@
 ; Shifts right: the first bit lands at position 0, the word arrives in
 ; reading order. Runs at the full system clock, so that it samples
 ; every edge of the (slower) SCK.
+;
+; Glitch immunity (the first hardware run at 7.8 MHz lost and misrouted
+; packets at every load level): after each detected SCK edge the
+; receiver ignores SCK for three cycles, so ringing right after an edge
+; is not counted as a further edge; and CS must still be high five
+; cycles after its rising edge (JMP PIN = CS), so a glitch on CS does
+; not start a packet. At SPI_CLKDIV 2 an SCK half period is 8 cycles:
+; the bit loop takes 13 cycles from one rising edge to the WAIT for the
+; next one, which comes 16 cycles later -- 3 cycles of margin. Smaller
+; dividers than 2 do not fit.
 
 .program spi_slave
 .side_set 1
@@ -45,12 +57,17 @@
 .wrap_target
 public entry:
     wait 0 pin 2        side 0      ; CS released (after a packet, at the start)
+idle:
     wait 1 pin 2        side 1      ; READY: free -- wait for CS
+    nop                 side 1 [3]
+    jmp pin start       side 1      ; CS still high: a real select, not a glitch
+    jmp idle            side 1
+start:
     set x, 31           side 0      ; selected: READY down for the whole packet
 bit:
     wait 1 pin 1        side 0      ; SCK rising
-    in pins, 1          side 0
-    wait 0 pin 1        side 0
+    in pins, 1          side 0 [2]  ; sample, then ignore SCK for a moment
+    wait 0 pin 1        side 0 [2]  ; SCK falling, again ignore SCK briefly
     jmp x-- bit         side 0
     push block          side 0      ; FIFO full: stays here, READY low = backpressure
 .wrap
@@ -66,7 +83,9 @@ bit:
 ;
 ; One FIFO word = one packet, shifted out LSB first. Four SM cycles per
 ; SCK half period; the SPI clock follows from the clock divider of the
-; SM (SPI_CLKDIV, link_config.h).
+; SM (SPI_CLKDIV, link_config.h). DATA changes in the middle of the low
+; phase, not together with the falling SCK edge, so that crosstalk from
+; DATA does not land on an SCK transition.
 
 .program spi_source
 .side_set 1
@@ -77,7 +96,8 @@ bit:
     set pins, 1         side 0      ; CS
     set x, 31           side 0
 bit:
-    out pins, 1         side 0 [3]  ; data in the low phase
+    nop                 side 0 [1]  ; SCK low, data still the old bit
+    out pins, 1         side 0 [1]  ; new data in the middle of the low phase
     jmp x-- bit         side 1 [3]  ; receiver samples on the rising edge
     set pins, 0         side 0      ; CS released, SCK low
 .wrap

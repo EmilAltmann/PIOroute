@@ -422,20 +422,43 @@ Per packet: the sender waits for READY, raises CS, clocks 32 bits LSB
 first without acknowledgement, drops CS. The receiver drops READY as
 soon as it sees CS and only raises it again once the packet is in its
 FIFO and CS is low again -- the sender cannot see a stale READY.
-Whatever happens to the bits, the receiver starts the next packet only
-at the next CS edge: CS resynchronises.
+After a packet the receiver starts the next one only at the next CS
+edge, so an extra SCK edge costs only this packet. A missing edge, or a
+packet started by a glitch on CS, is worse: the receiver waits for bits
+with READY low, its sender waits for READY, and the link is blocked
+until `net_rearm()` -- hence the glitch immunity below.
 
 | Program | Where | Instructions |
 |---|---|---:|
-| `spi_slave` (`common/spi_link.pio`) | every input (sink, transit), own SM, full clock | 8 |
-| `spi_source` (`common/spi_link.pio`) | source, one SM per output | 7 |
-| `spi_master` (`transit/spi_master.pio`) | transit, ONE SM for all outputs: shared MOSI/SCK, CS per output, READY pin patched per output | 17 |
+| `spi_slave` (`common/spi_link.pio`) | every input (sink, transit), own SM, full clock | 11 |
+| `spi_source` (`common/spi_link.pio`) | source, one SM per output | 8 |
+| `spi_master` (`transit/spi_master.pio`) | transit, ONE SM for all outputs: shared MOSI/SCK, CS per output, READY pin patched per output | 18 |
 
 **SPI clock:** 8 SM cycles per SCK period, clock divider of the
 senders `SPI_CLKDIV` (`link_config.h`, default 2.0): **7.8 MHz** at
 125 MHz, below the limit of the RP2040's hardware SPI slave
 (clk_peri/12). 32 bits take ~4.1 us, ~240k packets/s per link -- the
 links are not the bottleneck, the CPU is.
+
+**Glitch immunity.** The first version sampled every SCK edge as soon as
+it came and changed DATA together with the falling SCK edge. On the
+cube's cables that lost and misrouted packets at every load level
+within minutes (first attempt of the 8 h comparison, 2026-11-12: 11 of
+70 slots faulty, intact requests at the wrong node, a master blocked
+for 1.35 s -- a receiver that had counted a stray edge waited for bits
+that never came). Three changes, all inside the PIO programs, removed
+it:
+
+- the senders change DATA in the middle of the low phase, not on the
+  SCK edge (one `nop` more in the bit loop, same period);
+- after each detected SCK edge the receiver ignores SCK for three
+  cycles (`[2]` on `in` and on `wait 0`), so ringing is not counted as
+  another edge;
+- the receiver confirms CS five cycles after its rising edge
+  (`jmp pin`, JMP PIN = SELECT) before it starts a packet.
+
+At `SPI_CLKDIV` 2 the receiver's bit loop leaves 3 cycles of margin
+per SCK period; smaller dividers do not fit.
 
 **Forwarding on core 0, in `net_receive()`.** The transit node reads a
 word from a receiver, takes its token (MSB first in bits 0-1) and

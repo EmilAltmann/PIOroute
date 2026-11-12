@@ -41,6 +41,9 @@ static inline void spi_slave_init(PIO pio, uint sm, uint offset, uint dim)
     sm_config_set_in_pins(&config, pin_data);
     sm_config_set_sideset_pins(&config, pin_ready);
 
+    /* JMP PIN = CS: confirms the select before the packet starts. */
+    sm_config_set_jmp_pin(&config, LINK_SELECT(dim));
+
     /* First bit at position 0, push by hand after 32 bits. */
     sm_config_set_in_shift(&config, true, false, 32);
     sm_config_set_clkdiv(&config, LINK_CLKDIV);
