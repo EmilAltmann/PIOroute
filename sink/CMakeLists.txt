@@ -10,7 +10,7 @@ if(CUBE_NET STREQUAL "pio")
     pico_generate_pio_header(cube_sink
         ${CMAKE_SOURCE_DIR}/common/link_rx.pio
     )
-elseif(CUBE_NET STREQUAL "spi")
+elseif(CUBE_NET_BASE STREQUAL "spi")
     pico_generate_pio_header(cube_sink
         ${CMAKE_SOURCE_DIR}/common/spi_link.pio
     )

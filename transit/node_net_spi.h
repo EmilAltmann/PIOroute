@@ -35,10 +35,44 @@
  * full, the word waits in held[] and that input is not read further.
  * Its receiver's FIFO fills up, the receiver stops in front of its
  * PUSH with READY low, and the sender in front of it waits.
+ *
+ * With CUBE_NET=spi-irq (NET_SPI_IRQ) the same forwarding runs in
+ * interrupt handlers instead (node_net_spi.c); net_receive() then
+ * only fetches local packets from a ring buffer.
  */
 
 #define SLAVE_PIO  pio0               /**< PIO block of the receivers */
 #define MASTER_PIO pio1               /**< PIO block of the SPI master */
+
+#if defined(NET_SPI_IRQ)
+
+/**
+ * @brief Fetch a locally delivered packet (spi-irq).
+ *
+ * The interrupt handlers have forwarded everything else already and
+ * put the local packets into a ring buffer; this only takes the next
+ * one out.
+ *
+ * @param word Destination: the packet after our token, in reading
+ *             order (as in the PIO transport).
+ * @return false if no local packet is there right now.
+ */
+bool net_receive(uint32_t *word) __attribute__((section(".time_critical.net")));
+
+/** An injected packet waits for room in the master (spi-irq). */
+extern volatile bool net_inject_held;
+
+/**
+ * @brief Is there no room for an injected packet? (spi-irq)
+ *
+ * @return true while an injected packet still waits for the master.
+ */
+static inline bool net_inject_full(void)
+{
+    return net_inject_held;
+}
+
+#else
 
 /**
  * @brief Fetch a locally delivered packet; forwards everything else.
@@ -65,6 +99,8 @@ static inline bool net_inject_full(void)
 {
     return net_loop_full || pio_sm_is_tx_fifo_full(MASTER_PIO, 0);
 }
+
+#endif
 
 /**
  * @brief Inject one packet.

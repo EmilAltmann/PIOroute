@@ -19,7 +19,7 @@ function(add_transit_node target address product)
             ${CMAKE_CURRENT_LIST_DIR}/input_stage.pio)
         pico_generate_pio_header(${target}
             ${CMAKE_CURRENT_LIST_DIR}/injector.pio)
-    elseif(CUBE_NET STREQUAL "spi")
+    elseif(CUBE_NET_BASE STREQUAL "spi")
         pico_generate_pio_header(${target}
             ${CMAKE_SOURCE_DIR}/common/spi_link.pio)
         pico_generate_pio_header(${target}

@@ -98,13 +98,21 @@ option(CUBE_CPULOAD "Workload: measure the CPU load of core 0" OFF)
 #   pio   links and routing entirely in PIO (link_tx/link_rx, input
 #         stages, injector, router)
 #   spi   SPI mode 0 in PIO on the same wires, forwarding by the CPU
-#         (common/spi_link.pio, transit/spi_master.pio)
-set(CUBE_NET pio CACHE STRING "Transport layer: pio or spi")
-set_property(CACHE CUBE_NET PROPERTY STRINGS pio spi)
-if(NOT CUBE_NET MATCHES "^(pio|spi)$")
-    message(FATAL_ERROR "CUBE_NET: pio or spi (got '${CUBE_NET}')")
+#         (common/spi_link.pio, transit/spi_master.pio), polling
+#   spi-irq  the same, but the transit nodes forward in interrupt
+#         handlers (NET_SPI_IRQ); source and sink as with spi
+set(CUBE_NET pio CACHE STRING "Transport layer: pio, spi or spi-irq")
+set_property(CACHE CUBE_NET PROPERTY STRINGS pio spi spi-irq)
+if(NOT CUBE_NET MATCHES "^(pio|spi|spi-irq)$")
+    message(FATAL_ERROR "CUBE_NET: pio, spi or spi-irq (got '${CUBE_NET}')")
 endif()
-string(TOUPPER "${CUBE_NET}" CUBE_NET_UPPER)
+# Files and PIO programs: spi-irq uses those of spi.
+if(CUBE_NET STREQUAL "spi-irq")
+    set(CUBE_NET_BASE spi)
+else()
+    set(CUBE_NET_BASE ${CUBE_NET})
+endif()
+string(TOUPPER "${CUBE_NET_BASE}" CUBE_NET_UPPER)
 message(STATUS "Transport layer: ${CUBE_NET}")
 
 # ============================================================
@@ -231,12 +239,12 @@ message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO
 
 # Common frame of every firmware: mode file, transport, common headers,
 # mode parameters and the debug output. The transport of a role is the
-# file <prefix>_net_<CUBE_NET>.c in its directory; PIO programs it
+# file <prefix>_net_<CUBE_NET_BASE>.c in its directory; PIO programs it
 # needs are added by the role's CMakeLists.txt.
 function(cube_firmware target net_prefix)
     target_sources(${target} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/mode_${CUBE_MODE}.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/${net_prefix}_net_${CUBE_NET}.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/${net_prefix}_net_${CUBE_NET_BASE}.c)
 
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/common)
@@ -245,6 +253,10 @@ function(cube_firmware target net_prefix)
         CUBE_COMMIT="${CUBE_COMMIT}"
         CUBE_BUILD_INFO="${CUBE_BUILD_INFO}"
         NET_${CUBE_NET_UPPER}=1)
+
+    if(CUBE_NET STREQUAL "spi-irq")
+        target_compile_definitions(${target} PRIVATE NET_SPI_IRQ=1)
+    endif()
 
     if(CUBE_MODE STREQUAL "nodetest")
         target_compile_definitions(${target} PRIVATE NT_DUT=${CUBE_NT_DUT}u)

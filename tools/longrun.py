@@ -4,8 +4,8 @@
     python3 tools/longrun.py [--hours H] [--error-reset N]
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
-                             [--fault NODE:extra:N] [--net pio|spi]
-                             [--flash] [--dir DIRECTORY]
+                             [--fault NODE:extra:N] [--net pio|spi|spi-irq]
+                             [--cpuload] [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -25,8 +25,15 @@ carried over. With --fault, --error-reset defaults to 3 * N, so that a
 fault carrying over is measured instead of being cut off right away.
 
 --net spi runs it on the SPI transport (CUBE_NET=spi, common/net.h)
-instead of the PIO links; the report is the same, so that both can be
+instead of the PIO links, --net spi-irq on the same with forwarding in
+interrupt handlers; the report is the same, so that all can be
 compared directly.
+
+--cpuload runs it with the CPU load meter (CUBE_CPULOAD,
+common/cpuload.h): every board counts the passes of its main loop in
+the send window, in a quiet window and with interrupts off. The report
+then has a section "CPU load of core 0" per load level and per node,
+and cpuload.csv one line per board and slot.
 
 What the program does
 ---------------------
@@ -1385,8 +1392,11 @@ def main():
                     help="firmware in which NODE gives its output strobe an "
                          "extra pulse in every N-th slot (e.g. 0100:extra:4); "
                          "checked against the firmware")
-    ap.add_argument("--net", choices=["pio", "spi"], default="pio",
+    ap.add_argument("--net", choices=["pio", "spi", "spi-irq"], default="pio",
                     help="transport layer (CUBE_NET, default pio); "
+                         "checked against the firmware")
+    ap.add_argument("--cpuload", action="store_true",
+                    help="firmware with the CPU load meter (CUBE_CPULOAD); "
                          "checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))

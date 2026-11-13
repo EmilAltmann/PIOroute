@@ -369,8 +369,9 @@ threshold of the other side.
 
 The test modes move packets only through the functions `net_*()`;
 which implementation sits underneath is chosen by the CMake option
-`CUBE_NET`: `pio` (everything else in this section) or `spi` (SPI
-transport, below). Each role
+`CUBE_NET`: `pio` (everything else in this section), `spi` (SPI
+transport, below) or `spi-irq` (the same with forwarding by interrupt,
+below). Each role
 has its own part of the interface, because the roles differ in what
 they can do:
 
@@ -484,6 +485,30 @@ Queue depths as with PIO: at most two packets per output at the source
 bits 24-29, bit 30 = a word is held back). The `VERSION` line carries
 `net=spi`. Fault injection (`CUBE_FAULT`) is not available: its READY
 condition describes the PIO input stage.
+
+**Forwarding by interrupt (`CUBE_NET=spi-irq`).** Same wires, PIO
+programs, source and sink as `spi`; only the transit nodes forward in
+interrupt handlers instead of in `net_receive()` (`NET_SPI_IRQ`, shared
+setup in `node_net_spi.c`):
+
+- `PIO0_IRQ_0` = "RX FIFO not empty" of the receivers, one source per
+  input. The handler empties the FIFOs round robin: LOCAL words into a
+  ring buffer (256 words) for the mode, all others to the master.
+- Master FIFO full: the word waits in `held[i]`, the source of input i
+  is switched off (the input is no longer read -- flow control as with
+  polling), and `PIO1_IRQ_0` = "TX FIFO not full" of the master is
+  switched on. Its handler hands over the held words, switches their
+  inputs on again, then an injected packet that waited, and switches
+  itself off.
+- Ring buffer full (the mode does not fetch): the word waits in
+  `held[i]` as well; `net_receive()` moves it into the ring and
+  switches the input on again.
+- `net_receive()` only takes words out of the ring; `net_inject()` puts
+  into the master or, if it is full, into one waiting slot
+  (`net_inject_full()` = that slot is taken). The mode changes shared
+  state only with interrupts off. Both handlers run from RAM.
+
+The `VERSION` line carries `net=spi-irq`.
 
 ### Source (`0000`)
 
@@ -729,7 +754,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_NODETEST`         | empty     | node test: address (`1110`), `all`, or empty = off |
 | `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
 | `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
-| `CUBE_NET`              | `pio`     | transport layer (4): `pio` or `spi` (SPI transport, 4). `spi` appears in the `VERSION` line as `net=spi`; not together with `CUBE_FAULT` |
+| `CUBE_NET`              | `pio`     | transport layer (4): `pio`, `spi` (SPI transport, 4) or `spi-irq` (SPI with forwarding by interrupt, 4). Appears in the `VERSION` line as `net=...` if not `pio`; not together with `CUBE_FAULT` |
 | `CUBE_CPULOAD`          | `OFF`     | workload: CPU load meter of core 0 (7.3). The `VERSION` line then carries `cpuload=on`, the slot reports `loops_send/quiet/noirq` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
@@ -967,7 +992,7 @@ tools call it.
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
-(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi`
+(`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi|spi-irq`
 (`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`).
 
 **`picotool load` is not used.** An aborted write left half images on
@@ -1055,7 +1080,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--route R`        | `both`   | `both`, `e-cube` or `balanced`, also checked |
 | `--no-rearm`       | off      | firmware with `CUBE_REARM=OFF`, built so with `--flash`, otherwise checked against the `VERSION` lines |
 | `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
-| `--net pio\|spi`   | `pio`    | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
+| `--net pio\|spi\|spi-irq` | `pio` | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
 | `--cpuload`        | off      | firmware with the CPU load meter (`CUBE_CPULOAD`, 7.3), built or checked like `--no-rearm`; the report gets a section "CPU load of core 0" per level and per board |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
@@ -1454,6 +1479,43 @@ brackets).
   increase from level to level counts (~2.5 % per 20k requests/s,
   ~150 cycles per request).
 
+### 10.8 Forwarding by interrupt against polling (`measurements/cpuload-spiirq-test`)
+
+13 Nov 2026, 10 min, `CUBE_NET=spi-irq` with the CPU load meter,
+otherwise as 10.7. 292/292 slots error-free, the first run of the
+variant. Throughput as with polling: `max` 556k/s balanced, 453k/s
+e-cube (polling 556k/448k).
+
+| Level | spi (polling) transit | spi-irq transit | sink (both) |
+|---|---:|---:|---:|
+| balanced 20k | 0.9 % | 1.6 % (2.0) | 1.4 % |
+| balanced 140k | 6.0 % (6.4) | 10.6 % (13.0) | 10.1 % |
+| balanced 250k | 10.1 % (10.9) | 17.8 % (21.9) | 18.1 % |
+| balanced max | 20.3 % (22.5) | 35.5 % (44.1) | 40.7 % |
+| e-cube 140k | 6.0 % (7.4) | 10.5 % (18.5) | 10.1 % |
+| e-cube max | 17.1 % (24.1) | 31.3 % (**70.7**, 0111) | 32.9 % |
+
+- **Interrupts cost ~1.75 times the load of polling** at every level;
+  at the busiest node (0111, three inputs, e-cube) up to three times.
+  Rough estimate at balanced 140k: ~20k forwarded and ~10k local words
+  per node and second, 4.6 % more load = 5.75 M cycles/s, i.e.
+  **~190 cycles more per word** -- exception entry and exit plus the
+  handler's walk over the inputs, against a few dozen cycles for a
+  word found by polling.
+- **The comparison is relative to each variant's idle loop.** Polling
+  scans the receivers in every pass, also when nothing comes: an idle
+  pass at 0111 takes 2.57 us with polling and 1.30 us with interrupts
+  (389k against 772k passes/s in the quiet window). That constant
+  cost is in p and does not appear as load. Which variant leaves more
+  to an application thus depends on what the application does with a
+  pass; the hashing workload (12.2) measures that with fixed units of
+  work.
+- **Latency under overload:** at e-cube `max` a response waited up to
+  4.1 ms (queue up to 114) against 318 us (17) with polling. The
+  handlers preempt the mode's loop at the busiest nodes, which then
+  fall behind with their answers. Below `max` the waiting times are the
+  same (20-83 us).
+
 ---
 
 ## 11. Open points
@@ -1747,7 +1809,8 @@ Two hardware instances per interface each, more through PIO.
        (2026-10-22, `VERSION` line)
 3. [x] PIO-SPI as the second transport, on the existing wiring (12.5,
        2026-11-12; 4, SPI transport)
-   Result of the first comparison: 10.6.
+   Result of the first comparison: 10.6; CPU load 10.7, forwarding by
+   interrupt (`spi-irq`) 10.8.
 4. [ ] SYNC line and clock alignment (12.1)
 5. [ ] Hashing workload and single-board comparison (12.2) -- without
        hardware changes
