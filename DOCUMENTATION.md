@@ -1314,6 +1314,64 @@ uncritical.
 (ModemManager was still active), 0111 disconnected once at 05:36. The
 program caught both without losing measurements.
 
+### 10.6 Comparison PIO against SPI, 8 h each (`measurements/cmp-pio-8h`, `measurements/cmp-spi-8h`)
+
+12-13 Nov 2026, back to back on the same cube and cables (all boards on
+one hub), same configuration: workload, targets 0x7FFE, both routings,
+all load levels, rearm every slot, epochs of 30 min. PIO with firmware
+`0c76871`; SPI with `74025db-dirty`, whose PIO programs are those of
+`9639433` (glitch immunity, 4).
+
+| | PIO (routing in PIO) | SPI (forwarding by the CPU) |
+|---|---:|---:|
+| slots analyzed | 14 262 | 14 254 |
+| faulty | 6 (99.958 % error-free) | **0** (100.000 %) |
+| transactions | 1 821 081 606 | 3 014 634 214 |
+| requests / responses lost | 8 / 8 | 0 / 0 |
+| saturation balanced (median) | 138 000/s | not reached up to 250 000/s |
+| saturation e-cube (median) | 102 800/s | not reached up to 250 000/s |
+| level `max` balanced / e-cube | 138 400 / 102 900/s | **583 400 / 449 400/s** |
+| longest waiting time of a response | 229 us | 364 us |
+| longest queue of a node | 9 | 21 |
+| largest backlog of the source | 890 ms (overload) | 74 us |
+| resets besides start and schedule | 1 after faulty slots, 2 USB (0101) | 2 node does not report (0011) |
+
+**SPI is faster by a factor of 4.2 (balanced) and 4.4 (e-cube) at
+`max`,** contrary to the expectation that forwarding in software
+costs throughput. The reason is on the PIO side, not on the SPI side:
+the PIO transport is limited by its 4-phase handshake per bit (3.2) and
+by the input stage of a transit node, which holds the ring token during
+reception and forwarding, so its inputs receive one after the other
+(~75k packets/s per node, 10.1, 11). SPI has neither: 32 bits without
+acknowledgement at 7.8 MHz (~240k packets/s per link), one receiver SM
+per input, and the CPU only touches one word per packet. At `max` the
+source never built up a backlog, so the 583k/449k are not a saturation
+of the network; which component limits there (source loop, sink,
+transit CPU) is still open. The price of SPI shows in the queues: the
+modes share core 0 with forwarding, open requests wait longer (364 us
+against 229 us) and queues grow to 21 instead of 9.
+
+**Errors.** SPI: none in 6.03e9 packets (upper bound at 95 %
+confidence: 5e-10 per packet). PIO: 6 faulty slots, the same picture as
+in 10.5 -- isolated, self-healing (4 of 6), twice the known edge into
+1011 (e-cube, one request lost), twice a response missing at the sink
+(balanced 200k and 250k), and one pair at 22:23 (balanced 160k with 5
+requests and 5 responses lost, then three missed slot starts at 1001)
+that triggered the only error reset. Unlike 10.5, two of the errors
+were in balanced routing.
+
+**First SPI attempt.** Without the glitch immunity (`measurements/spi-try1-7m8`,
+7 min, firmware `74025db`), 11 of 70 slots were faulty at every load
+level from 60k/s: intact requests at the wrong node, words with
+corrupted upper bits, a master blocked for 1.35 s. With the three
+changes in the PIO programs (4, SPI transport) not a single error
+followed in 8 h -- strong evidence that SCK ringing/crosstalk on the
+cables, not the protocol, was the cause.
+
+**USB:** with SPI, 0011 did not report after the start reset and after
+the first scheduled reset and cost one extra reset each; 0001 and 0010 are reconnected
+after every reset in both runs (as in 10.5 with 0011).
+
 ---
 
 ## 11. Open points
@@ -1607,6 +1665,7 @@ Two hardware instances per interface each, more through PIO.
        (2026-10-22, `VERSION` line)
 3. [x] PIO-SPI as the second transport, on the existing wiring (12.5,
        2026-11-12; 4, SPI transport)
+   Result of the first comparison: 10.6.
 4. [ ] SYNC line and clock alignment (12.1)
 5. [ ] Hashing workload and single-board comparison (12.2) -- without
        hardware changes
