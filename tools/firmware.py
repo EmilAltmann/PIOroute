@@ -94,7 +94,7 @@ def build_env():
 
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
-          rearm=True, fault="", net="pio", log=print):
+          rearm=True, fault="", net="pio", cpuload=False, log=print):
     """Build the firmware, all test mode options set explicitly.
 
     Args:
@@ -123,6 +123,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_REARM={'ON' if rearm else 'OFF'}",
         f"-DCUBE_FAULT={fault}",
         f"-DCUBE_NET={net}",
+        f"-DCUBE_CPULOAD={'ON' if cpuload else 'OFF'}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -134,6 +135,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         description += f", fault {fault}"
     if net != "pio":
         description += f", transport {net}"
+    if cpuload:
+        description += ", CPU load meter"
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -618,7 +621,7 @@ def deploy(mode="bench", addresses=None, log=print, **build_options):
         addresses: List of addresses; None means all 16.
         log: Output function.
         **build_options: Further arguments for build() (dut, targets,
-            route, rot, rearm, fault, net).
+            route, rot, rearm, fault, net, cpuload).
 
     Returns:
         True if building and flashing all boards succeeded.
@@ -706,7 +709,7 @@ def main():
                 "workload" if args.workload else "bench")
         opts = dict(dut=args.nodetest or "all", targets=args.targets,
                     route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault,
-                    net=args.net)
+                    net=args.net, cpuload=args.cpuload)
         if args.command == "build":
             return 0 if build(mode, **opts) else 1
         ok = deploy(mode, _addresses(args.addresses), **opts)

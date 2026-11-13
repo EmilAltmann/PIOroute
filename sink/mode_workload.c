@@ -8,6 +8,7 @@
 #include "workload.h"
 #include "report.h"
 #include "sink_hw.h"
+#include "cpuload.h"
 
 /**
  * @file sink/mode_workload.c
@@ -37,6 +38,9 @@ typedef struct {
     uint32_t stray;                    /**< packets delivered here by mistake */
     uint32_t stray_req;                /**< targets of misdelivered requests as a bit mask */
     int32_t  first_err;                /**< us from slot start to the first error, -1 = none */
+#if CPULOAD
+    cpuload_counts_t load;             /**< main loop passes per window (cpuload.h) */
+#endif
 } report_t;
 
 static report_t          report;      /**< storage of the latest slot report */
@@ -91,6 +95,9 @@ static void core1_main(void)
                 printf("%s%ld", x > 1u ? "," : "",
                        (long) r.first[x]);
             }
+#if CPULOAD
+            printf(CPULOAD_FMT, CPULOAD_ARGS(r.load));
+#endif
             printf("\n");
         }
 
@@ -116,11 +123,21 @@ void mode_run(void)
     printf("Workload: %u slots, collector for 14 nodes.\n",
            (unsigned) WL_SLOTS);
 
+#if CPULOAD
+    cpuload_t meter;
+
+    cpuload_init(&meter);
+#endif
+
     multicore_launch_core1(core1_main);
 
     while (true) {
         const uint64_t t = time_us_64();
         const bool boundary = (t >= win.end);
+
+#if CPULOAD
+        cpuload_tick(&meter, t);
+#endif
 
         for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
             uint32_t value;
@@ -168,6 +185,10 @@ void mode_run(void)
             continue;
         }
 
+#if CPULOAD
+        st.load = cpuload_stop(&meter);
+#endif
+
         if (cur >= 0) {
             st.slot = now.slot;
             st.pass = now.pass;
@@ -189,5 +210,9 @@ void mode_run(void)
         }
 
         slot_window(0, now.global, &win);
+
+#if CPULOAD
+        cpuload_start(&meter, &win);
+#endif
     }
 }

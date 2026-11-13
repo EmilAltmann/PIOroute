@@ -9,6 +9,7 @@
 #include "report.h"
 #include "node_hw.h"
 #include "fault.h"
+#include "cpuload.h"
 
 /**
  * @file transit/mode_workload.c
@@ -68,22 +69,15 @@ typedef struct {
     uint32_t word;
     uint32_t pc_err;              /**< program counters at the first error (net_diag()) */
     uint32_t pc_end;              /**< program counters at the end of the slot (net_diag()) */
+#if CPULOAD
+    cpuload_counts_t load;        /**< main loop passes per window (cpuload.h) */
+#endif
 #if FAULT_HERE
     uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
     uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
     uint32_t fault_ready;         /**< 1: the selected receiver was waiting for a strobe */
 #endif
 } report_t;
-
-/*
- * The injecting node appends its fault fields to the WLNODE line; all
- * others end it right away.
- */
-#if FAULT_HERE
-#define WLNODE_EOL ""                 /**< end of the WLNODE line before the fault fields */
-#else
-#define WLNODE_EOL "\n"               /**< end of the WLNODE line */
-#endif
 
 static report_t          report;      /**< storage of the latest slot report */
 static volatile uint32_t report_seq;  /**< number of the latest report */
@@ -110,7 +104,7 @@ static void core1_main(void)
                    "responses=%lu dropped=%lu open=%lu "
                    "wait_mean=%lu wait_max=%lu queue_max=%lu "
                    "stray=%lu stray_targets=%04lx first_error_us=%ld "
-                   "word=%08lx pc_error=%08lx pc_end=%08lx" WLNODE_EOL,
+                   "word=%08lx pc_error=%08lx pc_end=%08lx",
                    (unsigned) r.slot, (unsigned) r.pass, here,
                    wl_strategy_name(wl_strategy(r.slot)),
                    (unsigned long) wl_rate[wl_level(r.slot)],
@@ -130,11 +124,15 @@ static void core1_main(void)
                    (unsigned long) r.word,
                    (unsigned long) r.pc_err,
                    (unsigned long) r.pc_end);
+#if CPULOAD
+            printf(CPULOAD_FMT, CPULOAD_ARGS(r.load));
+#endif
 #if FAULT_HERE
-            printf(" fault=%lu fault_sel=%lx fault_ready=%lu\n",
+            printf(" fault=%lu fault_sel=%lx fault_ready=%lu",
                    (unsigned long) r.faults, (unsigned long) r.fault_sel,
                    (unsigned long) r.fault_ready);
 #endif
+            printf("\n");
         }
 
         tight_loop_contents();
@@ -180,13 +178,26 @@ void mode_run(void)
     fault_init();
 #endif
 
+#if CPULOAD
+    cpuload_t meter;
+
+    cpuload_init(&meter);
+#endif
+
     multicore_launch_core1(core1_main);
 
     while (true) {
         const uint64_t t   = time_us_64();
         const uint32_t t32 = (uint32_t) t;
 
+#if CPULOAD
+        cpuload_tick(&meter, t);
+#endif
+
         if (t >= win.end) {
+#if CPULOAD
+            const cpuload_counts_t load = cpuload_stop(&meter);
+#endif
             if (cur >= 0) {
                 const report_t r = {
                     .slot      = now.slot,
@@ -206,6 +217,9 @@ void mode_run(void)
                     .word      = diag_word,
                     .pc_err    = diag_pc_err,
                     .pc_end    = net_diag(),
+#if CPULOAD
+                    .load      = load,
+#endif
 #if FAULT_HERE
                     .faults    = faults,
                     .fault_sel = fault_sel,
@@ -238,6 +252,10 @@ void mode_run(void)
             }
 
             slot_window(0, now.global, &win);
+
+#if CPULOAD
+            cpuload_start(&meter, &win);
+#endif
 
 #if FAULT_HERE
             faults = 0; fault_sel = 0; fault_ready = 0;

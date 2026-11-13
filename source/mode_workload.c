@@ -9,6 +9,7 @@
 #include "workload.h"
 #include "report.h"
 #include "source_hw.h"
+#include "cpuload.h"
 
 /**
  * @file source/mode_workload.c
@@ -37,6 +38,9 @@ typedef struct {
     uint32_t full;                /**< how often the send FIFO was full */
     uint32_t late_us;             /**< largest backlog behind the schedule */
     uint32_t target[16];          /**< requests per target */
+#if CPULOAD
+    cpuload_counts_t load;        /**< main loop passes per window (cpuload.h) */
+#endif
 } report_t;
 
 static report_t          report;      /**< storage of the latest slot report */
@@ -78,6 +82,9 @@ static void core1_main(void)
                 printf("%s%lu", x > 1u ? "," : "",
                        (unsigned long) r.target[x]);
             }
+#if CPULOAD
+            printf(CPULOAD_FMT, CPULOAD_ARGS(r.load));
+#endif
             printf("\n");
         }
 
@@ -156,12 +163,25 @@ void mode_run(void)
     uint64_t t0 = source_reset();
     slot_window(t0, -1, &win);
 
+#if CPULOAD
+    cpuload_t meter;
+
+    cpuload_init(&meter);
+#endif
+
     multicore_launch_core1(core1_main);
 
     while (true) {
         const uint64_t t = time_us_64();
 
+#if CPULOAD
+        cpuload_tick(&meter, t);
+#endif
+
         if (t >= win.end || source_reset_requested) {
+#if CPULOAD
+            st.load = cpuload_stop(&meter);
+#endif
             if (source_take_reset_request()) {
                 t0  = source_reset();
                 cur = -2;
@@ -188,6 +208,10 @@ void mode_run(void)
             }
 
             slot_window(t0, now.global, &win);
+
+#if CPULOAD
+            cpuload_start(&meter, &win);
+#endif
 
             if (cur >= 0) {
                 const uint strat = wl_strategy(now.slot);

@@ -82,6 +82,12 @@ option(CUBE_REARM "Rearm the state machines at every slot boundary" ON)
 # "node:kind:every", e.g. "0100:extra:4"; empty = off.
 set(CUBE_FAULT "" CACHE STRING "Fault injection: node:extra:every (e.g. 0100:extra:4), or empty")
 
+# CPU load meter (workload only): core 0 of every board counts the
+# passes of its main loop in the send window, in a quiet window and in
+# a short window with interrupts off (common/cpuload.h). Off, the loops
+# are unchanged.
+option(CUBE_CPULOAD "Workload: measure the CPU load of core 0" OFF)
+
 # ============================================================
 # Transport layer
 # ============================================================
@@ -215,6 +221,12 @@ endif()
 if(NOT CUBE_NET STREQUAL "pio")
     string(APPEND CUBE_BUILD_INFO " net=${CUBE_NET}")
 endif()
+if(CUBE_CPULOAD)
+    if(NOT CUBE_MODE STREQUAL "workload")
+        message(FATAL_ERROR "CUBE_CPULOAD: only in the workload (CUBE_WORKLOAD=ON)")
+    endif()
+    string(APPEND CUBE_BUILD_INFO " cpuload=on")
+endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
 # Common frame of every firmware: mode file, transport, common headers,
@@ -249,6 +261,10 @@ function(cube_firmware target net_prefix)
 
     if(NOT CUBE_REARM)
         target_compile_definitions(${target} PRIVATE SLOT_REARM=0)
+    endif()
+
+    if(CUBE_CPULOAD)
+        target_compile_definitions(${target} PRIVATE CPULOAD=1)
     endif()
 
     if(NOT CUBE_FAULT STREQUAL "")

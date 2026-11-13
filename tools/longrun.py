@@ -66,6 +66,7 @@ What the program does
                      drift, resets, faulty slots, events
     events.log       running log of all events
     slots.csv        one line per slot
+    cpuload.csv      with --cpuload: one line per board and slot
     raw/XXXX.log     raw lines of every board with epoch and time
 
 Stop with Ctrl+C -- the report is then finalised.
@@ -102,6 +103,10 @@ SLOT_S = SLOT_MS / 1000
 WINDOW_S = SLOT_SEND_MS / 1000
 EPOCH_S = SLOT_EPOCH_MS / 1000
 SLOTS = const("workload.h", "WL_LEVELS") * const("workload.h", "WL_STRATEGIES")
+
+# Windows of the CPU load meter (common/cpuload.h); send = WINDOW_S.
+CPU_QUIET_S = const("cpuload.h", "CPULOAD_QUIET_MS") / 1000
+CPU_NOIRQ_S = const("cpuload.h", "CPULOAD_NOIRQ_MS") / 1000
 
 # After a reset 15 boards re-enumerate. Disconnects and start messages
 # are expected within this window.
@@ -327,6 +332,19 @@ class LongRun:
         self.error_slots = collections.deque(maxlen=20)
         self.events = collections.deque(maxlen=40)
 
+        # CPU load meter (--cpuload): (route, offered) -> address -> [load]
+        self.cpu = collections.defaultdict(lambda: collections.defaultdict(list))
+        self.cpu_irq = collections.defaultdict(list)      # address -> [irq share]
+        self.cpu_file = self.cpu_csv = None
+        if args.cpuload:
+            self.cpu_file = open(self.dir / "cpuload.csv", "a", newline="")
+            self.cpu_csv = csv.writer(self.cpu_file)
+            if self.cpu_file.tell() == 0:
+                self.cpu_csv.writerow(
+                    ["time", "epoch", "pass", "slot", "route", "offered",
+                     "board", "loops_send", "loops_quiet", "loops_noirq",
+                     "load", "irq_idle"])
+
         # Fault injection (--fault): pulses, and per pulse the number of
         # faulty slots in a row from the pulse on ("chain").
         self.fault_node = args.fault.split(":")[0] if args.fault else None
@@ -546,6 +564,13 @@ class LongRun:
         if f.get("net", "pio") != self.args.net:
             self.stop(f"board {b.addr} has transport '{f.get('net', 'pio')}', "
                       f"expected '{self.args.net}' -- start again with --flash")
+            return
+        if (f.get("cpuload") == "on") != self.args.cpuload:
+            self.stop(f"board {b.addr} "
+                      f"{'measures' if f.get('cpuload') == 'on' else 'does not measure'}"
+                      f" the CPU load, expected "
+                      f"{'with' if self.args.cpuload else 'without'} --cpuload"
+                      f" -- start again with --flash")
             return
         if f.get("fault", "") != self.args.fault:
             self.stop(f"board {b.addr} has fault injection "
@@ -873,6 +898,7 @@ class LongRun:
                 self.n_self_healed += 1
 
         pulse = self.fault_slot(parts, faulty)
+        self.cpu_slot(key, route, offered, parts)
 
         self.csv.writerow(
             [now(), *key, route, offered,
@@ -887,6 +913,85 @@ class LongRun:
         self.csv_file.flush()
 
         self.after_slot(missing, span, faulty)
+
+    def cpu_slot(self, key, route, offered, parts):
+        """Record the CPU load of every board for one slot (--cpuload).
+
+        load = 1 - rate in the send window / rate in the quiet window,
+        irq_idle = 1 - rate in the quiet window / rate with interrupts
+        off (common/cpuload.h).
+
+        Args:
+            key: (epoch, pass, slot).
+            route: Routing of the slot.
+            offered: Offered load in requests/s, 0 = max.
+            parts: Dict address -> (fields of the report, arrival time).
+        """
+        if not self.args.cpuload:
+            return
+        for a, (f, _) in sorted(parts.items()):
+            try:
+                ns, nq, ni = (int(f[k]) for k in
+                              ("loops_send", "loops_quiet", "loops_noirq"))
+            except (KeyError, ValueError):
+                continue
+            if not (ns and nq and ni):
+                continue
+            rs, rq, ri = ns / WINDOW_S, nq / CPU_QUIET_S, ni / CPU_NOIRQ_S
+            load, irq = 1 - rs / rq, 1 - rq / ri
+            self.cpu[(route, offered)][a].append(load)
+            self.cpu_irq[a].append(irq)
+            self.cpu_csv.writerow([now(), *key, route, offered, a, ns, nq, ni,
+                                   round(load, 5), round(irq, 5)])
+        self.cpu_file.flush()
+
+    def cpu_report(self, w):
+        """Write the section "CPU load of core 0" into the report.
+
+        Args:
+            w: Function that appends one line to the report.
+        """
+        if not self.cpu:
+            return
+        transit = [addr(x) for x in T]
+        med, pct = median_or_none, percent
+
+        w("## CPU load of core 0\n")
+        w("Share of core 0 that the network takes away from an idle main "
+          "loop: 1 - passes/s in the send window / passes/s in the quiet "
+          "window of the same slot (common/cpuload.h). Median over the "
+          "slots of a level; transit = mean over the 14 nodes, max = the "
+          "busiest node. Interrupts (USB, timer) are in both windows and "
+          "cancel out.\n")
+        w("| route | offered/s | source | transit mean | transit max | sink |")
+        w("|---|---:|---:|---:|---:|---:|")
+        for (route, off) in sorted(self.cpu, key=lambda k: (k[0], k[1] or 10**9)):
+            per = self.cpu[(route, off)]
+            meds = {a: med(v) for a, v in per.items()}
+            tr = [meds[a] for a in transit if meds.get(a) is not None]
+            top = max(((meds[a], a) for a in transit if meds.get(a) is not None),
+                      default=None)
+            w(f"| {route} | {off if off else 'max'} | {pct(meds.get(SOURCE))} | "
+              f"{pct(sum(tr) / len(tr) if tr else None)} | "
+              + (f"{pct(top[0])} ({top[1]})" if top else "")
+              + f" | {pct(meds.get(SINK))} |")
+        w("")
+        w("Per board: load at the highest offered level and at max, and the "
+          "share of interrupts at idle (1 - quiet / interrupts off).\n")
+        offs = sorted({off for _, off in self.cpu if off})
+        top_off = offs[-1] if offs else None
+        cols = [(r, o) for r in ("balanced", "e-cube") for o in (top_off, 0)
+                if (r, o) in self.cpu]
+        w("| board | " + " | ".join(f"{r} {o if o else 'max'}" for r, o in cols)
+          + " | interrupts at idle |")
+        w("|---|" + "---:|" * (len(cols) + 1))
+        for a in [SOURCE] + transit + [SINK]:
+            if a not in self.cpu_irq:
+                continue
+            w(f"| {a} | " + " | ".join(pct(med(self.cpu[c].get(a, [])))
+                                      for c in cols)
+              + f" | {pct(med(self.cpu_irq[a]))} |")
+        w("")
 
     def fault_slot(self, parts, faulty):
         """Account a slot for the fault injection (--fault).
@@ -1015,7 +1120,8 @@ class LongRun:
           f"measurement window {WINDOW_S * 1000:.0f} ms per slot, "
           f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}"
           + (f", fault injection {self.args.fault}" if self.args.fault else "")
-          + f", transport {self.args.net}")
+          + f", transport {self.args.net}"
+          + (", CPU load meter" if self.args.cpuload else ""))
         w("")
 
         w("## Overall balance\n")
@@ -1086,6 +1192,8 @@ class LongRun:
               f"{self.level_errors[(route, off)]} | {statistics.median(v):,.0f} | "
               f"{max(v):,.0f} |")
         w("")
+
+        self.cpu_report(w)
 
         w("## Nodes\n")
         w("Skew = arrival of the slot report relative to the source (includes "
@@ -1205,6 +1313,30 @@ class LongRun:
         print(f"\nReport: {self.dir / 'report.md'}")
 
 
+def median_or_none(v):
+    """Median of a list.
+
+    Args:
+        v: List of numbers, may be empty.
+
+    Returns:
+        The median, None for an empty list.
+    """
+    return statistics.median(v) if v else None
+
+
+def percent(v):
+    """Format a share as a percentage.
+
+    Args:
+        v: Share (0.25 = 25 %) or None.
+
+    Returns:
+        Text like '25.0 %', empty for None.
+    """
+    return "" if v is None else f"{100 * v:.1f} %"
+
+
 def drift_ppm(points):
     """Drift of a clock from the slope of the skew.
 
@@ -1271,7 +1403,8 @@ def main():
     if args.flash:
         if not firmware.deploy("workload", targets=args.targets,
                                route=args.route, rearm=not args.no_rearm,
-                               fault=args.fault, net=args.net):
+                               fault=args.fault, net=args.net,
+                               cpuload=args.cpuload):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

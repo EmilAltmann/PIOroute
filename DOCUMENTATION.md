@@ -60,6 +60,7 @@ common/        shared headers and PIO programs
   report.h       handing slot reports to core 1, console
   bench.h        single-path benchmark: paths
   workload.h     workload: load levels, route tables, payload
+  cpuload.h      workload: CPU load meter of core 0 (CUBE_CPULOAD)
   nodetest.h     node test: configurations, feed/egress routes
 source/        firmware of the source 0000
   main.c           startup
@@ -729,6 +730,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_REARM`            | `ON`      | rearm the state machines at every slot boundary; `OFF` only after the lead time (4, rearm). The `VERSION` line then carries `rearm=off` |
 | `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
 | `CUBE_NET`              | `pio`     | transport layer (4): `pio` or `spi` (SPI transport, 4). `spi` appears in the `VERSION` line as `net=spi`; not together with `CUBE_FAULT` |
+| `CUBE_CPULOAD`          | `OFF`     | workload: CPU load meter of core 0 (7.3). The `VERSION` line then carries `cpuload=on`, the slot reports `loops_send/quiet/noirq` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -836,6 +838,44 @@ Triple bookkeeping per slot:
 Analysis -> load curves per strategy, table per node at full load,
 error events, `workload.csv`.
 
+**CPU load meter (`CUBE_CPULOAD=ON`, `common/cpuload.h`).** How much of
+core 0 the network takes, on every board and at every load level. The
+main loop of every workload mode polls; a pass with nothing to do
+always costs the same time p, and every piece of work -- forwarding,
+answering, an interrupt -- makes its pass longer by exactly that work.
+In a window of length T with work W the loop makes (T - W) / p passes,
+so
+
+    W / T = 1 - passes/s under load / passes/s at idle
+
+without knowing p and without a timer around every piece of work. Core
+0 counts its passes in three windows of every slot:
+
+| Window | Position in the slot | Length | Network |
+|---|---|---:|---|
+| `loops_send` | send window | 1500 ms | under load |
+| `loops_quiet` | 100 ms after the end of sending | 240 ms | empty |
+| `loops_noirq` | 50 ms before the slot boundary, **interrupts off** | 40 ms | empty |
+
+- network load = 1 - (send / 1500 ms) / (quiet / 240 ms)
+- interrupt share at idle = 1 - (quiet / 240 ms) / (noirq / 40 ms):
+  what USB and the timer cost core 0 when nothing happens
+  (`stdio_init_all()` runs on core 0, so do its interrupts).
+
+Both references lie in the same slot as the measurement, so drift or a
+slower USB port cancel out. Interrupts are on again 10 ms before the
+boundary; core 1 prints its report right after it. Cost: one compare
+and one increment per pass, the same in every window.
+
+Limits:
+- **The source** has a different idle pass in the send window (it
+  checks its Poisson clock) than in the quiet window. Its value carries
+  an offset of about 31 % (SPI, 10.7) and is only good for differences
+  between levels.
+- **Where the CPU is the bottleneck, the meter costs throughput**: a
+  few cycles per pass (10.7).
+- Work that does not run on core 0 (PIO, core 1) does not appear.
+
 ### 7.4 Node test (`CUBE_NODETEST=<addr>|all`)
 
 Tests a node X in isolation under full load. Every input of X gets its
@@ -928,7 +968,7 @@ tools call it.
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
 (`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi`
-(`CUBE_NET`).
+(`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`).
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
@@ -1016,6 +1056,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--no-rearm`       | off      | firmware with `CUBE_REARM=OFF`, built so with `--flash`, otherwise checked against the `VERSION` lines |
 | `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
 | `--net pio\|spi`   | `pio`    | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
+| `--cpuload`        | off      | firmware with the CPU load meter (`CUBE_CPULOAD`, 7.3), built or checked like `--no-rearm`; the report gets a section "CPU load of core 0" per level and per board |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
 Reset triggers:
@@ -1034,6 +1075,8 @@ Output:
 - `report.md` -- everything at a glance, rewritten after every slot
 - `events.log`
 - `slots.csv`
+- `cpuload.csv` -- with `--cpuload`: per board and slot the three counts,
+  network load and interrupt share
 - `raw/XXXX.log` -- raw lines with epoch and time
 
 Runs of the earlier German version (`bericht.md`, `ereignisse.log`,
@@ -1371,6 +1414,45 @@ cables, not the protocol, was the cause.
 **USB:** with SPI, 0011 did not report after the start reset and after
 the first scheduled reset and cost one extra reset each; 0001 and 0010 are reconnected
 after every reset in both runs (as in 10.5 with 0011).
+
+### 10.7 CPU load of core 0, PIO against SPI (`measurements/cpuload-pio-test`, `measurements/cpuload-spi-test`)
+
+13 Nov 2026, 10 min each (~12 slots per level), CPU load meter
+(`CUBE_CPULOAD`, 7.3), otherwise as 10.6. Both 100 % error-free.
+Median per level; transit = mean over the 14 nodes (busiest node in
+brackets).
+
+| Level | PIO transit | SPI transit | PIO sink | SPI sink |
+|---|---:|---:|---:|---:|
+| balanced 20k | 1.1 % | 0.9 % | 1.4 % | 1.4 % |
+| balanced 100k | 4.9 % | 4.4 % | 7.2 % | 7.2 % |
+| balanced 140k (PIO saturated) | 6.5 % (6.8) | 6.0 % (6.4) | 10.0 % | 10.1 % |
+| e-cube 100k (PIO saturated) | 4.9 % (5.1) | 4.4 % (5.4) | 7.2 % | 7.2 % |
+| balanced 250k | -- | 10.1 % (10.9) | -- | 18.1 % |
+| balanced max (SPI 556k/s) | -- | 20.3 % (22.5) | -- | 40.7 % |
+| e-cube max (SPI 448k/s) | -- | 17.1 % (24.1) | -- | 32.5 % |
+
+- **At the same throughput the load is practically the same.** It
+  comes from the workload itself (take a request, queue it, answer
+  it), not from the transport: ~800 cycles per request at a transit
+  node (6.5 % of 125 MHz at 10k requests/s per node). Forwarding in
+  software costs only a few dozen cycles per word (get, token, put) --
+  below the scatter. SPI is even a little lower: the PIO transport
+  hands the words over bit-reversed, and `reverse32` runs in software
+  on the Cortex-M0+ (no RBIT).
+- **Above the PIO limit the SPI load grows linearly** and no CPU is
+  saturated even at `max`. At e-cube `max` the source found its link
+  FIFO full in 317 674 passes per slot: the network brakes there. At
+  balanced `max` (only 50 654) the source loop is close to its limit
+  -- and there the meter itself costs throughput: 556k/s instead of
+  583k/s without it (10.6). PIO (138.4k/102.8k) and SPI e-cube are
+  unchanged.
+- **Interrupts at idle: below 0.01 %** on every board (resolution of
+  the noirq window). Without traffic the USB stack generates practically
+  no interrupts.
+- **Source:** 32-61 % with the known offset of ~31 % (7.3); only the
+  increase from level to level counts (~2.5 % per 20k requests/s,
+  ~150 cycles per request).
 
 ---
 
