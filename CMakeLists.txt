@@ -88,6 +88,11 @@ set(CUBE_FAULT "" CACHE STRING "Fault injection: node:extra:every (e.g. 0100:ext
 # are unchanged.
 option(CUBE_CPULOAD "Workload: measure the CPU load of core 0" OFF)
 
+# Cycle accounting (workload, transit nodes): every interrupt of core 0
+# counted and timed with SysTick, the transport calls of the mode timed
+# (common/cycles.h). Off, nothing of it is built in.
+option(CUBE_CYCLES "Workload: cycle accounting of core 0 on the transit nodes" OFF)
+
 # ============================================================
 # Transport layer
 # ============================================================
@@ -235,6 +240,12 @@ if(CUBE_CPULOAD)
     endif()
     string(APPEND CUBE_BUILD_INFO " cpuload=on")
 endif()
+if(CUBE_CYCLES)
+    if(NOT CUBE_MODE STREQUAL "workload")
+        message(FATAL_ERROR "CUBE_CYCLES: only in the workload (CUBE_WORKLOAD=ON)")
+    endif()
+    string(APPEND CUBE_BUILD_INFO " cycles=on")
+endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
 # Common frame of every firmware: mode file, transport, common headers,
@@ -277,6 +288,10 @@ function(cube_firmware target net_prefix)
 
     if(CUBE_CPULOAD)
         target_compile_definitions(${target} PRIVATE CPULOAD=1)
+    endif()
+
+    if(CUBE_CYCLES)
+        target_compile_definitions(${target} PRIVATE CYCLES=1)
     endif()
 
     if(NOT CUBE_FAULT STREQUAL "")

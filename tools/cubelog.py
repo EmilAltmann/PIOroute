@@ -164,7 +164,7 @@ BOOT_BANNER = "PIO cube "
 
 # key=value; values may contain lists (1,2,3), routes (0000>0001),
 # pairs (3:17) and signs.
-FIELD = re.compile(r"(\w+)=([-\w>,.:]+)")
+FIELD = re.compile(r"(\w+)=([-\w>,.:;]+)")
 
 # Raw logs of longrun.py carry "E<epoch> <date> <time> " in front.
 _LR_PREFIX = re.compile(r"^E(\d+) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")

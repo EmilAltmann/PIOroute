@@ -40,6 +40,14 @@ static uint32_t held[CUBE_DIMENSIONS];
 static uint32_t held_mask;            /**< bit i: held[i] is waiting */
 static uint rr;                       /**< input that net_receive() starts with */
 
+#if defined(CYCLES) && CYCLES
+#define COUNT(var, n) ((var) += (n))   /**< count words for the cycle accounting */
+static uint32_t cnt_fwd;              /**< words forwarded since net_words_take() */
+static uint32_t cnt_local;            /**< words delivered locally since then */
+#else
+#define COUNT(var, n) ((void) 0)       /**< no cycle accounting: count nothing */
+#endif
+
 #if defined(NET_SPI_IRQ)
 /** @brief Install the interrupt handlers (spi-irq, defined below). */
 static void irq_init(void);
@@ -227,11 +235,13 @@ bool net_receive(uint32_t *word)
             if (t >= output_count) {
                 *word = w >> TOKEN_BITS;
                 rr = (i + 1u < input_count) ? i + 1u : 0u;
+                COUNT(cnt_local, 1u);
                 return true;
             }
 
             const uint32_t m = (w & ~3u) | t;
 
+            COUNT(cnt_fwd, 1u);
             if (pio_sm_is_tx_fifo_full(MASTER_PIO, 0)) {
                 held[i] = m;
                 held_mask |= bit;
@@ -336,6 +346,8 @@ static inline bool ring_full(void)
  */
 static void rx_isr(void)
 {
+    uint fwd = 0, loc = 0;            /* in registers; added once at the end */
+
     for (uint n = 0; n < input_count; ++n) {
         const uint i = (rr + n < input_count) ? rr + n : rr + n - input_count;
         const uint32_t bit = 1u << i;
@@ -349,6 +361,7 @@ static void rx_isr(void)
             const uint t = reverse_token(w & 3u);
 
             if (t >= output_count) {
+                loc++;
                 if (ring_full()) {
                     held[i] = w >> TOKEN_BITS;
                     ring_mask |= bit;
@@ -362,6 +375,7 @@ static void rx_isr(void)
 
             const uint32_t m = (w & ~3u) | t;
 
+            fwd++;
             if (pio_sm_is_tx_fifo_full(MASTER_PIO, 0)) {
                 held[i] = m;
                 held_mask |= bit;
@@ -373,6 +387,10 @@ static void rx_isr(void)
         }
     }
     rr = (rr + 1u < input_count) ? rr + 1u : 0u;
+    COUNT(cnt_fwd, fwd);
+    COUNT(cnt_local, loc);
+    (void) fwd;
+    (void) loc;
 }
 
 /**
@@ -483,6 +501,18 @@ void net_inject(uint32_t word)
 }
 
 #endif /* NET_SPI_IRQ */
+
+#if defined(CYCLES) && CYCLES
+net_words_t net_words_take(void)
+{
+    const uint32_t irq = save_and_disable_interrupts();
+    const net_words_t w = { cnt_fwd, cnt_local };
+
+    cnt_fwd = cnt_local = 0;
+    restore_interrupts(irq);
+    return w;
+}
+#endif
 
 /*
  * Diagnostic word, laid out like the one of the PIO transport:

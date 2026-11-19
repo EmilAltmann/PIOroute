@@ -5,7 +5,7 @@
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
                              [--fault NODE:extra:N] [--net pio|spi|spi-irq]
-                             [--cpuload] [--flash] [--dir DIRECTORY]
+                             [--cpuload] [--cycles] [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -34,6 +34,11 @@ common/cpuload.h): every board counts the passes of its main loop in
 the send window, in a quiet window and with interrupts off. The report
 then has a section "CPU load of core 0" per load level and per node,
 and cpuload.csv one line per board and slot.
+
+--cycles runs it with the cycle accounting (CUBE_CYCLES,
+common/cycles.h): every transit node counts and times each interrupt
+of core 0 with SysTick and times its transport calls. The raw fields
+go into cycles.csv; tools/analyze_cycles.py turns them into tables.
 
 What the program does
 ---------------------
@@ -74,6 +79,9 @@ What the program does
     events.log       running log of all events
     slots.csv        one line per slot
     cpuload.csv      with --cpuload: one line per board and slot
+    cycles.csv       with --cycles: one line per transit node and slot,
+                     the raw fields of the cycle accounting
+                     (tools/analyze_cycles.py evaluates it)
     raw/XXXX.log     raw lines of every board with epoch and time
 
 Stop with Ctrl+C -- the report is then finalised.
@@ -114,6 +122,11 @@ SLOTS = const("workload.h", "WL_LEVELS") * const("workload.h", "WL_STRATEGIES")
 # Windows of the CPU load meter (common/cpuload.h); send = WINDOW_S.
 CPU_QUIET_S = const("cpuload.h", "CPULOAD_QUIET_MS") / 1000
 CPU_NOIRQ_S = const("cpuload.h", "CPULOAD_NOIRQ_MS") / 1000
+
+# Fields of the cycle accounting in WLNODE (common/cycles.h, transit/mode_workload.c).
+CYCLE_FIELDS = ("cyc_clk", "cyc_cal", "cyc_us", "cyc_wrapped", "cyc_rx",
+                "cyc_miss", "cyc_inj", "cyc_irq", "cyc_steal", "cyc_nested",
+                "cyc_core1", "net_fwd", "net_local", "xip_acc", "xip_hit")
 
 # After a reset 15 boards re-enumerate. Disconnects and start messages
 # are expected within this window.
@@ -352,6 +365,17 @@ class LongRun:
                      "board", "loops_send", "loops_quiet", "loops_noirq",
                      "load", "irq_idle"])
 
+        # Cycle accounting (--cycles): raw fields per transit node and slot.
+        self.cyc_file = self.cyc_csv = None
+        if args.cycles:
+            self.cyc_file = open(self.dir / "cycles.csv", "a", newline="")
+            self.cyc_csv = csv.writer(self.cyc_file)
+            if self.cyc_file.tell() == 0:
+                self.cyc_csv.writerow(
+                    ["time", "epoch", "pass", "slot", "route", "offered",
+                     "status", "board", "requests", "responses"]
+                    + list(CYCLE_FIELDS))
+
         # Fault injection (--fault): pulses, and per pulse the number of
         # faulty slots in a row from the pulse on ("chain").
         self.fault_node = args.fault.split(":")[0] if args.fault else None
@@ -571,6 +595,13 @@ class LongRun:
         if f.get("net", "pio") != self.args.net:
             self.stop(f"board {b.addr} has transport '{f.get('net', 'pio')}', "
                       f"expected '{self.args.net}' -- start again with --flash")
+            return
+        if (f.get("cycles") == "on") != self.args.cycles:
+            self.stop(f"board {b.addr} "
+                      f"{'has' if f.get('cycles') == 'on' else 'has no'}"
+                      f" cycle accounting, expected "
+                      f"{'with' if self.args.cycles else 'without'} --cycles"
+                      f" -- start again with --flash")
             return
         if (f.get("cpuload") == "on") != self.args.cpuload:
             self.stop(f"board {b.addr} "
@@ -906,6 +937,7 @@ class LongRun:
 
         pulse = self.fault_slot(parts, faulty)
         self.cpu_slot(key, route, offered, parts)
+        self.cycles_slot(key, route, offered, parts, faulty)
 
         self.csv.writerow(
             [now(), *key, route, offered,
@@ -951,6 +983,29 @@ class LongRun:
             self.cpu_csv.writerow([now(), *key, route, offered, a, ns, nq, ni,
                                    round(load, 5), round(irq, 5)])
         self.cpu_file.flush()
+
+    def cycles_slot(self, key, route, offered, parts, faulty):
+        """Record the cycle accounting of every transit node (--cycles).
+
+        Only the raw fields; tools/analyze_cycles.py evaluates cycles.csv.
+
+        Args:
+            key: (epoch, pass, slot).
+            route: Routing of the slot.
+            offered: Offered load in requests/s, 0 = max.
+            parts: Dict address -> (fields of the report, arrival time).
+            faulty: True if the slot had errors.
+        """
+        if not self.args.cycles:
+            return
+        for a, (f, _) in sorted(parts.items()):
+            if a in (SOURCE, SINK) or "cyc_irq" not in f:
+                continue
+            self.cyc_csv.writerow(
+                [now(), *key, route, offered, "error" if faulty else "ok", a,
+                 f.get("requests", ""), f.get("responses", "")]
+                + [f.get(k, "") for k in CYCLE_FIELDS])
+        self.cyc_file.flush()
 
     def cpu_report(self, w):
         """Write the section "CPU load of core 0" into the report.
@@ -1128,7 +1183,8 @@ class LongRun:
           f"rearm {'only after the lead time' if self.args.no_rearm else 'every slot'}"
           + (f", fault injection {self.args.fault}" if self.args.fault else "")
           + f", transport {self.args.net}"
-          + (", CPU load meter" if self.args.cpuload else ""))
+          + (", CPU load meter" if self.args.cpuload else "")
+          + (", cycle accounting" if self.args.cycles else ""))
         w("")
 
         w("## Overall balance\n")
@@ -1398,6 +1454,10 @@ def main():
     ap.add_argument("--cpuload", action="store_true",
                     help="firmware with the CPU load meter (CUBE_CPULOAD); "
                          "checked against the firmware")
+    ap.add_argument("--cycles", action="store_true",
+                    help="firmware with the cycle accounting on the transit "
+                         "nodes (CUBE_CYCLES); writes cycles.csv; "
+                         "checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))
     args = ap.parse_args()
@@ -1414,7 +1474,7 @@ def main():
         if not firmware.deploy("workload", targets=args.targets,
                                route=args.route, rearm=not args.no_rearm,
                                fault=args.fault, net=args.net,
-                               cpuload=args.cpuload):
+                               cpuload=args.cpuload, cycles=args.cycles):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

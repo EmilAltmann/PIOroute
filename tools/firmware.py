@@ -5,6 +5,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
                         [--fault NODE:extra:N] [--net pio|spi|spi-irq] [--cpuload]
+                        [--cycles]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -94,7 +95,8 @@ def build_env():
 
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
-          rearm=True, fault="", net="pio", cpuload=False, log=print):
+          rearm=True, fault="", net="pio", cpuload=False, cycles=False,
+          log=print):
     """Build the firmware, all test mode options set explicitly.
 
     Args:
@@ -110,6 +112,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         net: Transport layer (common/net.h): 'pio', 'spi' or 'spi-irq'.
         cpuload: Workload: measure the CPU load of core 0
             (common/cpuload.h).
+        cycles: Workload: cycle accounting of core 0 on the transit
+            nodes (common/cycles.h).
         log: Output function for progress and errors.
 
     Returns:
@@ -126,6 +130,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_FAULT={fault}",
         f"-DCUBE_NET={net}",
         f"-DCUBE_CPULOAD={'ON' if cpuload else 'OFF'}",
+        f"-DCUBE_CYCLES={'ON' if cycles else 'OFF'}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -139,6 +144,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         description += f", transport {net}"
     if cpuload:
         description += ", CPU load meter"
+    if cycles:
+        description += ", cycle accounting"
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -623,7 +630,7 @@ def deploy(mode="bench", addresses=None, log=print, **build_options):
         addresses: List of addresses; None means all 16.
         log: Output function.
         **build_options: Further arguments for build() (dut, targets,
-            route, rot, rearm, fault, net, cpuload).
+            route, rot, rearm, fault, net, cpuload, cycles).
 
     Returns:
         True if building and flashing all boards succeeded.
@@ -664,6 +671,9 @@ def _build_options(ap):
     ap.add_argument("--cpuload", action="store_true",
                     help="workload: measure the CPU load of core 0 "
                          "(common/cpuload.h)")
+    ap.add_argument("--cycles", action="store_true",
+                    help="workload: cycle accounting of core 0 on the "
+                         "transit nodes (common/cycles.h)")
 
 
 def _addresses(values):
@@ -714,7 +724,7 @@ def main():
                 "workload" if args.workload else "bench")
         opts = dict(dut=args.nodetest or "all", targets=args.targets,
                     route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault,
-                    net=args.net, cpuload=args.cpuload)
+                    net=args.net, cpuload=args.cpuload, cycles=args.cycles)
         if args.command == "build":
             return 0 if build(mode, **opts) else 1
         ok = deploy(mode, _addresses(args.addresses), **opts)

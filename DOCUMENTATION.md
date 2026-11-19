@@ -61,6 +61,7 @@ common/        shared headers and PIO programs
   bench.h        single-path benchmark: paths
   workload.h     workload: load levels, route tables, payload
   cpuload.h      workload: CPU load meter of core 0 (CUBE_CPULOAD)
+  cycles.h       workload: cycle accounting of core 0, transit (CUBE_CYCLES)
   nodetest.h     node test: configurations, feed/egress routes
 source/        firmware of the source 0000
   main.c           startup
@@ -756,6 +757,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_FAULT`            | empty     | workload: fault injection `node:extra:every`, e.g. `0100:extra:4` (4, fault injection). The `VERSION` line then carries `fault=...` |
 | `CUBE_NET`              | `pio`     | transport layer (4): `pio`, `spi` (SPI transport, 4) or `spi-irq` (SPI with forwarding by interrupt, 4). Appears in the `VERSION` line as `net=...` if not `pio`; not together with `CUBE_FAULT` |
 | `CUBE_CPULOAD`          | `OFF`     | workload: CPU load meter of core 0 (7.3). The `VERSION` line then carries `cpuload=on`, the slot reports `loops_send/quiet/noirq` |
+| `CUBE_CYCLES`           | `OFF`     | workload: cycle accounting of core 0 on the transit nodes (7.3). The `VERSION` line then carries `cycles=on`, `WLNODE` the `cyc_*` and `net_*` fields |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
@@ -901,6 +903,45 @@ Limits:
   few cycles per pass (10.7).
 - Work that does not run on core 0 (PIO, core 1) does not appear.
 
+**Cycle accounting (`CUBE_CYCLES=ON`, `common/cycles.h`).** Where the
+cycles of core 0 go on a transit node, counted directly in cycles of
+the system clock -- the 1:1 comparison of the transports that the meter
+above cannot give (it hides the constant cost of a pass). SysTick runs
+from the processor clock as a 24-bit down counter.
+
+- **Every interrupt of core 0:** after `net_init()` every vector in the
+  RAM vector table that has a handler is bent to `cycles_shim()`. It
+  reads SysTick, calls the original handler, reads again and adds count
+  and cycles per IRQ number. Nested interrupts are taken out of the
+  handler they preempted. `cyc_steal` is the time all interrupts took
+  from the main loop, entry, exit and shim included.
+- **The transport calls of the mode:** `net_receive()` with a word
+  (`cyc_rx`), without one (`cyc_miss`: the cost of an idle pass for the
+  transport) and `net_inject()` (`cyc_inj`), each as count and cycles.
+  Interrupts inside the timed stretch are taken out again.
+- **Words of the SPI transports:** `net_fwd` forwarded, `net_local`
+  delivered locally, counted by the transport (PIO: `-`, the router
+  forwards without the CPU).
+- **XIP cache:** `xip_acc`/`xip_hit`, accesses and hits of the flash
+  cache in the slot (both cores and DMA together; cleared at every slot
+  boundary).
+- **Calibration** at the start, in every report as
+  `cyc_cal=rd,rt,rtr,rts,ge,base,baser`: an empty timed call (`rd`), an
+  empty interrupt seen from the thread in flash and in RAM (`rt`,
+  `rtr`: entry + return + exit, measured as the difference of the same
+  instructions with and without triggering it), the same through the
+  shim (`rts`) and what the shim measures for it (`ge`).
+  `tools/analyze_cycles.py` subtracts the offsets: a timed call costs
+  cycles - n * rd, n interrupts cost n * rt + handler cycles - n * ge.
+
+Limits:
+- **The shim costs ~107 cycles per interrupt** (`rts - rt`) that the
+  real firmware does not have. They are taken out of the figures, but at
+  the busiest nodes they slow the main loop down a little.
+- Only the transit nodes; source and sink are not instrumented.
+- Only core 0. Core 1 prints the reports; its USB traffic shows up as
+  USB interrupts on core 0, because `stdio_init_all()` ran there.
+
 ### 7.4 Node test (`CUBE_NODETEST=<addr>|all`)
 
 Tests a node X in isolation under full load. Every input of X gets its
@@ -993,7 +1034,7 @@ tools call it.
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
 (`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi|spi-irq`
-(`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`).
+(`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`), `--cycles` (`CUBE_CYCLES=ON`).
 
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
@@ -1082,6 +1123,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
 | `--net pio\|spi\|spi-irq` | `pio` | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
 | `--cpuload`        | off      | firmware with the CPU load meter (`CUBE_CPULOAD`, 7.3), built or checked like `--no-rearm`; the report gets a section "CPU load of core 0" per level and per board |
+| `--cycles`         | off      | firmware with the cycle accounting (`CUBE_CYCLES`, 7.3), built or checked like `--no-rearm`; writes `cycles.csv` |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
 Reset triggers:
@@ -1102,6 +1144,8 @@ Output:
 - `slots.csv`
 - `cpuload.csv` -- with `--cpuload`: per board and slot the three counts,
   network load and interrupt share
+- `cycles.csv` -- with `--cycles`: per transit node and slot the raw
+  fields of the cycle accounting, evaluated by `tools/analyze_cycles.py`
 - `raw/XXXX.log` -- raw lines with epoch and time
 
 Runs of the earlier German version (`bericht.md`, `ereignisse.log`,
@@ -1164,6 +1208,7 @@ in `tools/cubelog.py`.
 | `analyze_workload.py`   | workload | model from the tables, load curves, node table, error events, `workload.csv` |
 | `analyze_nodetest.py`   | node test | throughput per configuration, inflow per input, disturbed slots |
 | `analyze_edges.py`      | long run | error rate per target and route |
+| `analyze_cycles.py`     | long run with `--cycles` | `DIR[=LABEL] ...` side by side: calibration, transport cycles per second and per word, cycles per call, interrupts per second by source, per node; error-free slots only |
 | `check_docs.py`         | code | checks docstrings and Doxygen comments (section 1, conventions) |
 
 Every log line is readable on its own (`key=value`); the analysis needs
@@ -1516,6 +1561,98 @@ e-cube (polling 556k/448k).
   fall behind with their answers. Below `max` the waiting times are the
   same (20-83 us).
 
+### 10.9 Cycle accounting: PIO, polling and interrupts 1:1 (`measurements/cycles-pio`, `measurements/cycles-spi`, `measurements/cycles-spiirq`)
+
+19 Nov 2026, 24 min each (~29 slots per level), cycle accounting
+(`CUBE_CYCLES`, 7.3), no CPU load meter, otherwise as 10.6. 707, 710
+and 707 slots, all error-free. Throughput unchanged by the
+accounting: PIO 138.4k/102.8k, `spi` 583.5k/448.3k, `spi-irq`
+583.5k/456.3k (balanced/e-cube `max`). Tables:
+`python3 tools/analyze_cycles.py measurements/cycles-pio=pio
+measurements/cycles-spi=spi measurements/cycles-spiirq=spi-irq`.
+
+Calibration on every board alike: an empty interrupt costs core 0
+**27 cycles** (entry + return + exit, thread in flash or in RAM), an
+empty timed call 11, the shim 107 more per interrupt (taken out).
+
+**Cycles of core 0 per event** (transit, median over the slots, mean
+over the nodes; offsets of the measurement taken out):
+
+| Event | PIO | spi (polling) | spi-irq |
+|---|---:|---:|---:|
+| forward a word | **0** (router in PIO) | in the scan, see below | **1 interrupt, 230 / 270 / 293** at 1 / 2 / 3 inputs |
+| fetch a local word | 53 (FIFO + `reverse32`) | in the scan | interrupt as above + 93 from the ring |
+| inject a response | 13 | 49 | 61 |
+| `net_receive()` without a word (every pass) | **19** | **177 / 209 / 240** at 1 / 2 / 3 inputs | **79** |
+| transport work per word handled | 68 | 166 | 330 |
+| interrupts per word | 0 | 0 | **1.00-1.07** (`max`: up to 1.38 at 0111) |
+
+**Per second, transit mean (busiest node in brackets).** Work = fetch,
+inject, transport interrupts with entry and exit, and what an empty
+call costs beyond its idle cost (polling forwards there); share = of
+the clock in the send window:
+
+| Level | PIO work | spi work | spi-irq work | spi-irq transport IRQs/s |
+|---|---:|---:|---:|---:|
+| balanced 20k | 0.08 % | 0.45 % | 1.18 % | 4 289 |
+| balanced 140k | 0.53 % (0.56) | 3.34 % (4.02) | 7.49 % (10.20) | 29 595 (38 743 at 1110) |
+| balanced 250k | PIO saturated | 5.97 % (7.18) | 13.15 % (17.75) | 52 079 |
+| balanced `max` | 0.54 % at 138k | 13.85 % (16.71) | 29.66 % (38.76) | 116 903 (143 287) |
+| e-cube 140k | 0.40 % at 103k | 3.35 % (5.27) | 7.45 % (16.73) | 29 425 (65 515 at 0111) |
+| e-cube `max` | 0.40 % at 103k | 10.86 % (18.30) | 24.29 % (58.26) | 100 384 (271 154 at 0111) |
+
+All other interrupts of core 0 are the same in all three transports and
+independent of the load: **~25 per second** (USBCTRL ~11, the stdio
+background task on user IRQ 31 ~12, TIMER_3 ~2), together ~20k cycles/s
+= 0.016 % of the clock. With PIO and with polling these are the only
+interruptions; with `spi-irq` the transport adds ~one per word.
+
+- **Forwarding costs PIO nothing, polling ~150 and an interrupt ~260
+  cycles per word.** The interrupt handler costs ~190 cycles plus ~35
+  per input it walks; it almost never finds more than one word (1.00
+  words per interrupt below `max`), so there is no batching to amortise
+  the entry. That matches the estimate of 10.8 (~190 more per word than
+  polling): measured 330 against 166.
+- **Closing the cycle budget of a slot** (250 M cycles = timed calls +
+  interrupts + L per pass + m per request, least squares over all
+  slots): L = 95 / 92 / 91 cycles per pass for PIO / spi / spi-irq --
+  the same loop code, as it should be -- and m, the mode's work per
+  request outside the transport, **344 for spi, 346 for spi-irq, but
+  ~805 for PIO** (residual 3 % of the slot for PIO, 0.3-0.7 % for the
+  SPI variants). PIO thus costs ~460 cycles per request that do not
+  appear in any timed call. **Not the XIP cache:** a 10 min run with its
+  counters (`measurements/cycles-xip-pio`, `xip_acc`/`xip_hit`) gives
+  ~550 misses per slot at every level, against ~14 700 requests per slot
+  at balanced 140k. Candidate, not checked: passes with a response
+  waiting in the queue cost more than idle passes (due check, injector
+  full check), and PIO, with the shortest pass (~1.1 us against
+  1.6-2.6 us), makes the most of them per request -- the model with a
+  constant L per pass then shifts that into m.
+- **Per request in total** (transport + m) the budget gives PIO ~870,
+  polling ~760 and interrupts ~1280 cycles -- matching the meter of
+  10.7/10.8 at balanced 140k (6.5 / 6.0 / 10.6 % at 10k requests/s per
+  node = 810 / 750 / 1330 cycles). So the meter was right about the
+  totals; the split between transport and mode is what the accounting
+  adds, and there PIO's advantage in the transport calls is eaten up
+  by the unexplained cost per request.
+- **The 75 cycles of 10.8 are found:** an empty `net_receive()` costs
+  79 cycles with `spi-irq` against 19 with PIO. It is a real function
+  in RAM (called from the mode in flash) that saves eight registers
+  because of its rarely used path for `ring_mask`; PIO's is inline. An
+  inline fast path (check `ring_mask` and the ring indices in the
+  header) would bring it close to PIO's; not done yet, so that this
+  measurement shows the variant as committed.
+- **Polling pays in every pass:** 177-240 cycles per empty call, ~145
+  plus ~32 per input -- at 0111 about 1.9 us of every pass, whether a
+  word comes or not. It is only "free" as long as the main loop has
+  nothing else to do.
+- **Busiest node:** 0111 at e-cube `max` spends 58 % of its clock on
+  the transport with interrupts (271k interrupts/s, 1.38 words each),
+  18 % with polling, 0.4 % with PIO.
+- **PIO's CPU share does not grow with the load beyond its own limit**
+  (138k/103k): the CPU only fetches its own requests and injects the
+  responses, 68 cycles per request in the transport calls.
+
 ---
 
 ## 11. Open points
@@ -1568,6 +1705,13 @@ e-cube (polling 556k/448k).
       framing recovers at the next packet by itself; no state machine
       hung. Open: a lost strobe (`drop`, -1 bit), where the receiver
       waits in the middle of a packet.
+- [ ] PIO transit nodes spend ~460 cycles per request outside the timed
+      transport calls that the SPI variants do not (10.9, budget). XIP
+      cache ruled out (constant ~550 misses per slot); next: time the
+      mode's own blocks too (queue, due check, `net_inject_full()`).
+- [ ] spi-irq: inline fast path for `net_receive()` (79 -> ~20 cycles per
+      pass, 10.9); and the handler finds ~1 word per interrupt, so
+      batching would only help near `max`.
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.
@@ -1809,7 +1953,8 @@ Two hardware instances per interface each, more through PIO.
        (2026-10-22, `VERSION` line)
 3. [x] PIO-SPI as the second transport, on the existing wiring (12.5,
        2026-11-12; 4, SPI transport)
-   Result of the first comparison: 10.6; CPU load 10.7, forwarding by
+   Result of the first comparison: 10.6; CPU load 10.7, cycle
+   accounting 10.9, forwarding by
    interrupt (`spi-irq`) 10.8.
 4. [ ] SYNC line and clock alignment (12.1)
 5. [ ] Hashing workload and single-board comparison (12.2) -- without

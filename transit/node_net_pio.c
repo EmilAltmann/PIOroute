@@ -537,3 +537,14 @@ uint32_t net_diag(void)
 
     return v | ((uint32_t) (pio_sm_get_pc(pio1, 0) & 63u) << 24);
 }
+
+#if defined(CYCLES) && CYCLES
+/*
+ * The router forwards in PIO; the CPU sees only the local words, and
+ * those the mode counts itself (net_receive() with a word).
+ */
+net_words_t net_words_take(void)
+{
+    return (net_words_t) { NET_WORDS_UNKNOWN, NET_WORDS_UNKNOWN };
+}
+#endif

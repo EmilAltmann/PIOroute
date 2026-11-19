@@ -10,6 +10,15 @@
 #include "node_hw.h"
 #include "fault.h"
 #include "cpuload.h"
+#include "cycles.h"
+
+#if CYCLES
+#include "hardware/regs/addressmap.h"
+#include "hardware/regs/xip.h"
+
+/** XIP cache counters (both cores and DMA); writing clears them. */
+#define XIP_CTR(offset) (*(io_rw_32 *) (XIP_CTRL_BASE + (offset)))
+#endif
 
 /**
  * @file transit/mode_workload.c
@@ -72,6 +81,17 @@ typedef struct {
 #if CPULOAD
     cpuload_counts_t load;        /**< main loop passes per window (cpuload.h) */
 #endif
+#if CYCLES
+    cycles_irq_t irq;             /**< interrupts of core 0 in this slot (cycles.h) */
+    cycles_op_t  rx_hit;          /**< net_receive() with a word */
+    cycles_op_t  rx_miss;         /**< net_receive() without one */
+    cycles_op_t  inject;          /**< net_inject() */
+    net_words_t  words;           /**< words the transport handled itself */
+    uint32_t     us;              /**< length of the accounted stretch in us */
+    uint32_t     wrapped;         /**< IRQs that go through the shim */
+    uint32_t     xip_acc;         /**< XIP cache accesses, both cores */
+    uint32_t     xip_hit;         /**< of which hits */
+#endif
 #if FAULT_HERE
     uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
     uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
@@ -81,6 +101,48 @@ typedef struct {
 
 static report_t          report;      /**< storage of the latest slot report */
 static volatile uint32_t report_seq;  /**< number of the latest report */
+
+#if CYCLES
+static cycles_op_t cyc_rx_hit;        /**< net_receive() with a word, this slot */
+static cycles_op_t cyc_rx_miss;       /**< net_receive() without one, this slot */
+static cycles_op_t cyc_inject;        /**< net_inject(), this slot */
+#endif
+
+/**
+ * @brief net_receive(), timed with CUBE_CYCLES (cycles.h).
+ *
+ * @param word Destination.
+ * @return As net_receive().
+ */
+static inline bool receive(uint32_t *word)
+{
+#if CYCLES
+    const cycles_mark_t m = cycles_start();
+    const bool got = net_receive(word);
+
+    cycles_op_end(got ? &cyc_rx_hit : &cyc_rx_miss, m);
+    return got;
+#else
+    return net_receive(word);
+#endif
+}
+
+/**
+ * @brief net_inject(), timed with CUBE_CYCLES (cycles.h).
+ *
+ * @param word As net_inject().
+ */
+static inline void inject(uint32_t word)
+{
+#if CYCLES
+    const cycles_mark_t m = cycles_start();
+
+    net_inject(word);
+    cycles_op_end(&cyc_inject, m);
+#else
+    net_inject(word);
+#endif
+}
 
 /**
  * @brief Core 1: print slot reports.
@@ -126,6 +188,25 @@ static void core1_main(void)
                    (unsigned long) r.pc_end);
 #if CPULOAD
             printf(CPULOAD_FMT, CPULOAD_ARGS(r.load));
+#endif
+#if CYCLES
+            printf(CYCLES_CAL_FMT " cyc_us=%lu cyc_wrapped=%08lx"
+                   " cyc_rx=%lu,%lu cyc_miss=%lu,%lu cyc_inj=%lu,%lu",
+                   CYCLES_CAL_ARGS(cycles_cal),
+                   (unsigned long) r.us, (unsigned long) r.wrapped,
+                   (unsigned long) r.rx_hit.n, (unsigned long) r.rx_hit.cyc,
+                   (unsigned long) r.rx_miss.n, (unsigned long) r.rx_miss.cyc,
+                   (unsigned long) r.inject.n, (unsigned long) r.inject.cyc);
+            cycles_print_irq(&r.irq);
+            printf(" xip_acc=%lu xip_hit=%lu",
+                   (unsigned long) r.xip_acc, (unsigned long) r.xip_hit);
+            if (r.words.fwd == NET_WORDS_UNKNOWN) {
+                printf(" net_fwd=- net_local=-");
+            } else {
+                printf(" net_fwd=%lu net_local=%lu",
+                       (unsigned long) r.words.fwd,
+                       (unsigned long) r.words.local);
+            }
 #endif
 #if FAULT_HERE
             printf(" fault=%lu fault_sel=%lx fault_ready=%lu",
@@ -184,6 +265,14 @@ void mode_run(void)
     cpuload_init(&meter);
 #endif
 
+#if CYCLES
+    /* After net_init(): every handler is in place. */
+    uint32_t cyc_wrapped = cycles_init();
+    uint64_t cyc_t0 = time_us_64();
+
+    (void) net_words_take();
+#endif
+
     multicore_launch_core1(core1_main);
 
     while (true) {
@@ -197,6 +286,24 @@ void mode_run(void)
         if (t >= win.end) {
 #if CPULOAD
             const cpuload_counts_t load = cpuload_stop(&meter);
+#endif
+#if CYCLES
+            cycles_irq_t cyc_irq;
+
+            cycles_take(&cyc_irq);
+            const net_words_t cyc_words = net_words_take();
+            const cycles_op_t cyc_hit  = cyc_rx_hit;
+            const cycles_op_t cyc_miss = cyc_rx_miss;
+            const cycles_op_t cyc_inj  = cyc_inject;
+            const uint32_t    cyc_us   = (uint32_t) (t - cyc_t0);
+            const uint32_t    xip_acc  = XIP_CTR(XIP_CTR_ACC_OFFSET);
+            const uint32_t    xip_hit  = XIP_CTR(XIP_CTR_HIT_OFFSET);
+
+            XIP_CTR(XIP_CTR_ACC_OFFSET) = 0;
+            XIP_CTR(XIP_CTR_HIT_OFFSET) = 0;
+
+            cyc_rx_hit = cyc_rx_miss = cyc_inject = (cycles_op_t) { 0, 0 };
+            cyc_t0 = t;
 #endif
             if (cur >= 0) {
                 const report_t r = {
@@ -220,6 +327,17 @@ void mode_run(void)
 #if CPULOAD
                     .load      = load,
 #endif
+#if CYCLES
+                    .irq       = cyc_irq,
+                    .rx_hit    = cyc_hit,
+                    .rx_miss   = cyc_miss,
+                    .inject    = cyc_inj,
+                    .words     = cyc_words,
+                    .us        = cyc_us,
+                    .wrapped   = cyc_wrapped,
+                    .xip_acc   = xip_acc,
+                    .xip_hit   = xip_hit,
+#endif
 #if FAULT_HERE
                     .faults    = faults,
                     .fault_sel = fault_sel,
@@ -234,6 +352,9 @@ void mode_run(void)
             if (slot_rearm_due(cur)) {
                 net_rearm();
             }
+#if CYCLES
+            cyc_wrapped = cycles_wrap();
+#endif
 
             cur = now.global;
             q_head = 0; q_count = 0; last_due = t32;
@@ -283,7 +404,7 @@ void mode_run(void)
         /* 1. Fetch requests. */
         uint32_t word;
 
-        while (net_receive(&word)) {
+        while (receive(&word)) {
             const uint32_t payload = word & ((1u << PAYLOAD_BITS) - 1u);
 
             if (cur < 0 ||
@@ -349,10 +470,9 @@ void mode_run(void)
             (int32_t) (t32 - q_due[q_head]) >= 0 &&
             !net_inject_full()) {
 
-            net_inject(resp_tpl |
-                        (wl_response_payload(NODE_ADDRESS,
-                                             q_seq[q_head])
-                         << resp_shift));
+            inject(resp_tpl |
+                   (wl_response_payload(NODE_ADDRESS, q_seq[q_head])
+                    << resp_shift));
 
             const uint32_t w = t32 - q_due[q_head];
 

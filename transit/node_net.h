@@ -39,6 +39,26 @@
  */
 uint32_t net_diag(void);
 
+#if defined(CYCLES) && CYCLES
+#define NET_WORDS_UNKNOWN UINT32_MAX  /**< the transport does not see its words (PIO) */
+
+/**
+ * @brief Words the transport handled on the CPU (cycle accounting, cycles.h).
+ */
+typedef struct {
+    uint32_t fwd;                     /**< forwarded to an output */
+    uint32_t local;                   /**< delivered locally */
+} net_words_t;
+
+/**
+ * @brief Words since the last call, counters back to zero.
+ *
+ * @return The counts; ::NET_WORDS_UNKNOWN in both if the CPU does not
+ *         see them (PIO: the router forwards by itself).
+ */
+net_words_t net_words_take(void);
+#endif
+
 #if defined(NET_PIO)
 #include "node_net_pio.h"
 #elif defined(NET_SPI)
