@@ -285,20 +285,17 @@ void net_inject(uint32_t word)
  * injected packet, and switches itself off once nothing waits.
  *
  * The same if the ring buffer is full (the mode does not fetch): the
- * word waits in held[i] as well, marked in ring_mask; net_receive()
- * moves it into the ring and switches the input on again.
+ * word waits in held[i] as well, marked in net_ring.mask; net_receive()
+ * sees the mask and calls net_ring_refill(), which moves it into the
+ * ring and switches the input on again.
  *
- * The mode's side (net_receive(), net_inject()) changes shared state
- * only with interrupts off, so both handlers and the mode never get
- * in each other's way on this single core. Both handlers in RAM.
+ * The mode's side (net_ring_refill(), net_inject()) changes shared
+ * state only with interrupts off; net_receive() only advances the
+ * tail, which nobody else writes. So the handlers and the mode never
+ * get in each other's way on this single core. Both handlers in RAM.
  */
 
-#define RING 256u                     /**< ring buffer for local packets, power of two */
-
-static volatile uint32_t ring[RING];  /**< local packets, after our token */
-static volatile uint32_t ring_head;   /**< written by the handlers (and net_inject()) */
-static volatile uint32_t ring_tail;   /**< written by net_receive() */
-static volatile uint32_t ring_mask;   /**< bit i: held[i] is local, waiting for room in the ring */
+net_ring_t               net_ring;    /**< local packets, see node_net_spi.h */
 static volatile uint32_t blocked;     /**< bit i: source of input i switched off */
 static uint32_t          inject_word; /**< injected packet waiting for the master */
 volatile bool            net_inject_held;
@@ -338,7 +335,7 @@ static inline void tx_source(bool on)
  */
 static inline bool ring_full(void)
 {
-    return ring_head - ring_tail >= RING;
+    return net_ring.head - net_ring.tail >= NET_RING;
 }
 
 /**
@@ -364,12 +361,12 @@ static void rx_isr(void)
                 loc++;
                 if (ring_full()) {
                     held[i] = w >> TOKEN_BITS;
-                    ring_mask |= bit;
+                    net_ring.mask |= bit;
                     rx_source(i, false);
                     break;
                 }
-                ring[ring_head & (RING - 1u)] = w >> TOKEN_BITS;
-                ring_head = ring_head + 1u;
+                net_ring.buf[net_ring.head & (NET_RING - 1u)] = w >> TOKEN_BITS;
+                net_ring.head = net_ring.head + 1u;
                 continue;
             }
 
@@ -439,8 +436,8 @@ static void irq_init(void)
  */
 static void irq_rearm(void)
 {
-    ring_head = ring_tail = 0;
-    ring_mask = 0;
+    net_ring.head = net_ring.tail = 0;
+    net_ring.mask = 0;
     held_mask = 0;
     net_inject_held = false;
     rr = 0;
@@ -454,29 +451,19 @@ static void irq_rearm(void)
     irq_set_enabled(PIO1_IRQ_0, true);
 }
 
-bool net_receive(uint32_t *word)
+void net_ring_refill(void)
 {
-    if (ring_mask) {
-        /* Local words that found the ring full: in, input on again. */
-        const uint32_t irq = save_and_disable_interrupts();
+    const uint32_t irq = save_and_disable_interrupts();
 
-        for (uint i = 0; i < input_count; ++i) {
-            if ((ring_mask & (1u << i)) && !ring_full()) {
-                ring[ring_head & (RING - 1u)] = held[i];
-                ring_head = ring_head + 1u;
-                ring_mask &= ~(1u << i);
-                rx_source(i, true);
-            }
+    for (uint i = 0; i < input_count; ++i) {
+        if ((net_ring.mask & (1u << i)) && !ring_full()) {
+            net_ring.buf[net_ring.head & (NET_RING - 1u)] = held[i];
+            net_ring.head = net_ring.head + 1u;
+            net_ring.mask &= ~(1u << i);
+            rx_source(i, true);
         }
-        restore_interrupts(irq);
     }
-
-    if (ring_tail == ring_head) {
-        return false;
-    }
-    *word = ring[ring_tail & (RING - 1u)];
-    ring_tail = ring_tail + 1u;
-    return true;
+    restore_interrupts(irq);
 }
 
 void net_inject(uint32_t word)
@@ -487,8 +474,8 @@ void net_inject(uint32_t word)
     if (t >= output_count) {
         /* LOCAL: straight into the ring, as if it had arrived. */
         if (!ring_full()) {
-            ring[ring_head & (RING - 1u)] = word >> TOKEN_BITS;
-            ring_head = ring_head + 1u;
+            net_ring.buf[net_ring.head & (NET_RING - 1u)] = word >> TOKEN_BITS;
+            net_ring.head = net_ring.head + 1u;
         }
     } else if (!pio_sm_is_tx_fifo_full(MASTER_PIO, 0)) {
         pio_sm_put(MASTER_PIO, 0, (word & ~3u) | t);
@@ -538,7 +525,7 @@ uint32_t net_diag(void)
     v |= (uint32_t) (pio_sm_get_pc(MASTER_PIO, 0) & 63u) << 24;
 
 #if defined(NET_SPI_IRQ)
-    const bool waiting = held_mask || ring_mask || net_inject_held;
+    const bool waiting = held_mask || net_ring.mask || net_inject_held;
 #else
     const bool waiting = held_mask != 0u;
 #endif

@@ -46,18 +46,61 @@
 
 #if defined(NET_SPI_IRQ)
 
+#define NET_RING 256u                 /**< ring buffer for local packets, power of two */
+
+/**
+ * @brief Local packets from the interrupt handlers to the mode (spi-irq).
+ *
+ * In the header so that net_receive() can be inline: one base address
+ * for all fields. The handlers (and net_inject()) write head and buf,
+ * net_receive() writes tail; on this single core the order of the
+ * volatile accesses is enough.
+ */
+typedef struct {
+    volatile uint32_t head;           /**< next free slot, written by the handlers */
+    volatile uint32_t tail;           /**< next packet, written by net_receive() */
+    volatile uint32_t mask;           /**< bit i: a local word of input i waits for room */
+    volatile uint32_t buf[NET_RING];  /**< packets, after our token */
+} net_ring_t;
+
+/** Ring buffer of local packets (node_net_spi.c). */
+extern net_ring_t net_ring;
+
+/**
+ * @brief Move held local words into the ring, inputs on again (spi-irq).
+ *
+ * Only needed after the ring was full; net_receive() calls it when
+ * net_ring.mask is set.
+ */
+void net_ring_refill(void) __attribute__((section(".time_critical.net")));
+
 /**
  * @brief Fetch a locally delivered packet (spi-irq).
  *
  * The interrupt handlers have forwarded everything else already and
  * put the local packets into a ring buffer; this only takes the next
- * one out.
+ * one out. Inline, like net_receive() of the PIO transport: an empty
+ * call is a few loads and a compare.
  *
  * @param word Destination: the packet after our token, in reading
  *             order (as in the PIO transport).
  * @return false if no local packet is there right now.
  */
-bool net_receive(uint32_t *word) __attribute__((section(".time_critical.net")));
+static inline bool net_receive(uint32_t *word)
+{
+    if (__builtin_expect(net_ring.mask != 0u, 0)) {
+        net_ring_refill();
+    }
+
+    const uint32_t tail = net_ring.tail;
+
+    if (tail == net_ring.head) {
+        return false;
+    }
+    *word = net_ring.buf[tail & (NET_RING - 1u)];
+    net_ring.tail = tail + 1u;
+    return true;
+}
 
 /** An injected packet waits for room in the master (spi-irq). */
 extern volatile bool net_inject_held;

@@ -502,9 +502,12 @@ setup in `node_net_spi.c`):
   inputs on again, then an injected packet that waited, and switches
   itself off.
 - Ring buffer full (the mode does not fetch): the word waits in
-  `held[i]` as well; `net_receive()` moves it into the ring and
-  switches the input on again.
-- `net_receive()` only takes words out of the ring; `net_inject()` puts
+  `held[i]` as well; `net_receive()` sees that and calls
+  `net_ring_refill()`, which moves it into the ring and switches the
+  input on again.
+- `net_receive()` only takes words out of the ring and is `static
+  inline` in `node_net_spi.h` (ring state `net_ring` in the header, the
+  rare refill a function in RAM); `net_inject()` puts
   into the master or, if it is full, into one waiting slot
   (`net_inject_full()` = that slot is taken). The mode changes shared
   state only with interrupts off. Both handlers run from RAM.
@@ -1636,12 +1639,10 @@ interruptions; with `spi-irq` the transport adds ~one per word.
   adds, and there PIO's advantage in the transport calls is eaten up
   by the unexplained cost per request.
 - **The 75 cycles of 10.8 are found:** an empty `net_receive()` costs
-  79 cycles with `spi-irq` against 19 with PIO. It is a real function
-  in RAM (called from the mode in flash) that saves eight registers
-  because of its rarely used path for `ring_mask`; PIO's is inline. An
-  inline fast path (check `ring_mask` and the ring indices in the
-  header) would bring it close to PIO's; not done yet, so that this
-  measurement shows the variant as committed.
+  79 cycles with `spi-irq` against 19 with PIO. It was a real function
+  in RAM (called from the mode in flash) that saved eight registers
+  because of its rarely used path for the held local words; PIO's is
+  inline. Since then inline as well, see below.
 - **Polling pays in every pass:** 177-240 cycles per empty call, ~145
   plus ~32 per input -- at 0111 about 1.9 us of every pass, whether a
   word comes or not. It is only "free" as long as the main loop has
@@ -1652,6 +1653,32 @@ interruptions; with `spi-irq` the transport adds ~one per word.
 - **PIO's CPU share does not grow with the load beyond its own limit**
   (138k/103k): the CPU only fetches its own requests and injects the
   responses, 68 cycles per request in the transport calls.
+
+**`spi-irq` with an inline `net_receive()`**
+(`measurements/cycles-spiirq-inline`, 19 Nov 2026, 24 min as above,
+708 slots, all error-free). The ring state moved into the header,
+`net_receive()` is `static inline` there; only moving held local words
+into the ring stays a function (`net_ring_refill()`, only called when
+the ring was full). Against `measurements/cycles-spiirq`:
+
+| | before | inline |
+|---|---:|---:|
+| `net_receive()` without a word (every pass) | 79.3 | **23.7** (PIO: 19) |
+| `net_receive()` with a word | 92.6 | **30.7** (PIO: 53) |
+| transport interrupt incl. entry/exit (balanced 140k) | 262.4 | 254.1 |
+| transport work per word (balanced 140k) | 331 | **302** |
+| work share balanced 140k (busiest node) | 7.49 % (10.20) | **6.92 %** (9.65) |
+| work share balanced `max` (busiest node) | 29.66 % (38.76) | **27.06 %** (36.38) |
+| work share e-cube `max`, 0111 | 58.26 % | 57.72 % |
+| throughput balanced / e-cube `max` | 583.5k / 456.3k | 583.5k / 456.3k |
+
+- Every pass of the main loop saves ~55 cycles; that is idle time and
+  so not in the work share, but it shortens the loop.
+- The handlers got 8 cycles cheaper as well (the ring's fields now
+  share one base address).
+- Per word the interrupt remains: ~250 cycles against ~150 for polling
+  and 0 for PIO. Interrupts per word unchanged (1.00-1.07), and so is
+  the throughput -- the network limits it, not core 0.
 
 ---
 
@@ -1709,9 +1736,10 @@ interruptions; with `spi-irq` the transport adds ~one per word.
       transport calls that the SPI variants do not (10.9, budget). XIP
       cache ruled out (constant ~550 misses per slot); next: time the
       mode's own blocks too (queue, due check, `net_inject_full()`).
-- [ ] spi-irq: inline fast path for `net_receive()` (79 -> ~20 cycles per
-      pass, 10.9); and the handler finds ~1 word per interrupt, so
-      batching would only help near `max`.
+- [x] spi-irq: inline fast path for `net_receive()` (2026-11-19, 10.9:
+      79 -> 24 cycles per pass, 93 -> 31 per word). The handler still
+      finds ~1 word per interrupt, so batching would only help near
+      `max`.
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.
