@@ -636,11 +636,14 @@ the dimensions with address bit 0 in ascending order, then LOCAL.
 | 0011   | D2,D3      | D2      | D3 | LOCAL | (LOCAL) |
 | 0111   | D3         | D3      | LOCAL | (LOCAL) | (LOCAL) |
 
-The token travels **MSB first** (`reverse_token()`), so that it lands
-in the low bits when the router shifts left. Every node consumes 2 bits
-and appends 2 zeros at the back; the payload moves forward by one slot
-per hop. Locally delivered packets arrive bit-reversed at the CPU
-(`reverse32()`).
+The token travels **MSB first** (`reverse_token()`): the router's ISR
+shifts right, and it reads the ISR bit-reversed (`mov osr, ::isr`), so
+the two token bits land in the low bits with the first one on top.
+Every node consumes 2 bits and appends 2 zeros at the back; the
+payload moves forward by one slot per hop. Locally delivered packets
+arrive at the CPU in reading order (first bit received at bit 0); up
+to 2026-11-19 the ISR shifted left and the CPU reversed every local
+word in software (`reverse32()`, 10.11).
 
 The sink has no router and consumes **no** token.
 
@@ -1530,7 +1533,7 @@ brackets).
   software costs only a few dozen cycles per word (get, token, put) --
   below the scatter. SPI is even a little lower: the PIO transport
   hands the words over bit-reversed, and `reverse32` runs in software
-  on the Cortex-M0+ (no RBIT).
+  on the Cortex-M0+ (no RBIT). Since 10.11 the router reverses in PIO.
 - **Above the PIO limit the SPI load grows linearly** and no CPU is
   saturated even at `max`. At e-cube `max` the source found its link
   FIFO full in 317 674 passes per slot: the network brakes there. At
@@ -1752,7 +1755,7 @@ beyond idle passes, median over the slots):
 - **The work proper per request:** fetch + inject = **303** for PIO,
   301 for `spi-irq`, 526 for polling. A fetched word costs PIO ~40
   cycles more than `spi-irq` (`reverse32()` and the FIFO read against
-  the ring), an injected response ~40 cycles
+  the ring; since 10.11 only ~10), an injected response ~40 cycles
   less.
 - **`spi-irq` pays ~1 070 cycles per request in interrupts**: ~4
   forwarded words per request at this node, ~270 cycles each. PIO and
@@ -1762,6 +1765,48 @@ beyond idle passes, median over the slots):
   passes per request. With one or two passes of a kind in a slot the
   sum can come out a few cycles below zero (interrupt taken out by what
   the shim measured); `analyze_passes.py` reads the sums as signed.
+
+### 10.11 PIO router: bit reversal in PIO instead of on the CPU (`measurements/cycles-pio-noreverse`, `measurements/passes-pio-noreverse`)
+
+The router used to shift its ISR left, so that `mov pins, isr` put the
+newest bit on OUT_DATA and the token landed in the low bits for `out
+pc, 2`; a local packet then reached the CPU bit-reversed, and
+`net_receive()` reversed it in software (`reverse32()`, ~35 cycles on
+the M0+ without RBIT). Now the ISR shifts right and the program reads
+it reversed with the MOV operator `::`: `mov pins, ::isr` (bit 0 of the
+reversed ISR = newest bit) and `mov osr, ::isr` before `out pc, 2` (the
+same two token bits as before, so packets and `reverse_token()` stay
+as they are). After 32 bits the first bit received is at bit 0, the
+word goes to the CPU in reading order. Same instruction count (32 of
+32), same timing; `reverse32()` is gone.
+
+19 Nov 2026, 24 min each, PIO, as 10.9 (`--cycles`) and 10.10
+(`--cycles passes`). 710 and 707 slots, all error-free; throughput
+unchanged (138.4k / 102.8k at balanced / e-cube `max`).
+
+| Transit, mean over the nodes | before | after | `spi-irq` |
+|---|---:|---:|---:|
+| `net_receive()` with a word | 53.1 | **18.5** | 30.7 |
+| `net_receive()` without a word | 18.9 | 16.1 | 23.7 |
+| `net_inject()` | 13.4 | 12.1 | 60.7 |
+| transport work per local word (balanced 140k) | 67.8 | **33.0** | 302 per word handled |
+| pass with one word fetched, over idle | +214 | **+185** | +171 |
+| fetch per request (balanced 140k) | 215 | **186** | 175 |
+| inject per request | 88 | 91 | 126 |
+| waiting per request (due check) | 385 | 451 | 384 |
+
+- **Fetching a local word now costs PIO less than `spi-irq`** in the
+  call (18.5 against 30.7); per request the passes with words are
+  within ~10 cycles of each other (186 against 175).
+- **The due check got 2 cycles dearer** (+14 instead of +12 per waiting
+  pass), from a different register allocation of the same C code. At
+  ~920k passes/s, a quarter of them waiting, that is +66 cycles per
+  request -- idle time again, which shows how much the "waiting" figure
+  of 10.10 depends on the loop and how little on the work.
+- At low load the work per second from the call accounting is dominated
+  by a 0.1-cycle difference between the mean empty call and the idle
+  reference times ~950k passes/s; the per-call figures are the reliable
+  ones there.
 
 ---
 

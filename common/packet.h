@@ -73,9 +73,10 @@
 /**
  * @brief Swaps the two bits of a routing token.
  *
- * The token travels MSB-first over the wire, because the receiver
- * builds it up by shifting left and so it lands in the low bits --
- * where OUT PC takes it directly as the jump table index. Everything
+ * The token travels MSB-first over the wire, because the router
+ * reads it bit-reversed out of its right-shifting ISR, with the
+ * first bit received on top of the two -- OUT PC takes it directly
+ * as the jump table index. Everything
  * else travels LSB-first, so the token has to be reversed when it is
  * generated.
  *
@@ -167,28 +168,6 @@ static inline uint local_token(uint address)
     }
 
     return outputs;
-}
-
-/**
- * @brief Bit reversal of a 32-bit word in constant time.
- *
- * The router builds its ISR by shifting LEFT, so the first bit
- * received ends up on top. The loop variant costs around 130
- * cycles -- at 55000 packets per second the receiver would then be
- * noticeably busy computing instead of receiving, and that is
- * exactly what would distort the measurement.
- *
- * @param v Word.
- * @return v with its bit order reversed.
- */
-static inline uint32_t reverse32(uint32_t v)
-{
-    v = ((v >> 1) & 0x55555555u) | ((v & 0x55555555u) << 1);
-    v = ((v >> 2) & 0x33333333u) | ((v & 0x33333333u) << 2);
-    v = ((v >> 4) & 0x0f0f0f0fu) | ((v & 0x0f0f0f0fu) << 4);
-    v = ((v >> 8) & 0x00ff00ffu) | ((v & 0x00ff00ffu) << 8);
-
-    return (v >> 16) | (v << 16);
 }
 
 /**

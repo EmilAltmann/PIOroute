@@ -47,8 +47,8 @@ enum {
 /**
  * @brief Fetch a locally delivered packet, if there is one.
  *
- * The router builds its word by shifting left; here it arrives in
- * reading order, i.e. with the payload in the low bits.
+ * The router shifts right, so the word arrives in reading order, with
+ * the payload in the low bits; no bit reversal on the CPU.
  *
  * @param word Destination.
  * @return false if the router's RX FIFO is empty.
@@ -58,7 +58,7 @@ static inline bool net_receive(uint32_t *word)
     if (pio_sm_is_rx_fifo_empty(pio1, 0)) {
         return false;
     }
-    *word = reverse32(pio_sm_get(pio1, 0));
+    *word = pio_sm_get(pio1, 0);
     return true;
 }
 

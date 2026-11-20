@@ -190,8 +190,13 @@ static void init_router(PIO pio, uint sm, uint offset)
     /* SET drives the SELECT lines as a contiguous group. */
     sm_config_set_set_pins(&config, PIN_SEL_BASE, 3);
 
-    /* Shift left so that the token lands in the low bits. */
-    sm_config_set_in_shift(&config, false, false, 32);
+    /*
+     * Shift right: after 32 bits the first bit received is at bit 0,
+     * so a local packet reaches the CPU in reading order. The program
+     * reads the ISR bit-reversed (mov ::isr) for the token and for
+     * the bit it forwards.
+     */
+    sm_config_set_in_shift(&config, true, false, 32);
     sm_config_set_out_shift(&config, true, false, 32);
 
     sm_config_set_clkdiv(&config, LINK_CLKDIV);

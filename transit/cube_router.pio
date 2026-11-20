@@ -77,7 +77,11 @@ read_token:
     wait 0 pin 1          side 0
     jmp x-- read_token    side 0
 
-    mov osr, isr          side 0
+    ; The ISR shifts right: the two token bits sit at the top, the
+    ; newest at bit 31. Reversed into the OSR they are the two low
+    ; bits, first bit received on bit 1 -- OUT PC takes them as the
+    ; jump table index.
+    mov osr, ::isr        side 0
     out pc, 2             side 0
 
 ; ------------------------------------------------------------
@@ -128,9 +132,10 @@ forward_loop:
     in pins, 1            side 0
     wait 0 pin 1          side 0
 
-    ; MOV PINS writes through the OUT mapping, i.e. the LSB of the
-    ; ISR onto the shared OUT_DATA line.
-    mov pins, isr         side 0
+    ; MOV PINS writes through the OUT mapping, i.e. bit 0 of the
+    ; source onto the shared OUT_DATA line. The newest bit is at
+    ; bit 31 of the ISR; reversed it is at bit 0.
+    mov pins, ::isr       side 0
 
     nop                   side 2 [3]
 
@@ -142,7 +147,8 @@ forward_loop:
     ; Forwarded? Then the node is done.
     jmp !y entry          side 0
 
-    ; Local: the complete packet is in the ISR and goes to the CPU.
+    ; Local: the complete packet is in the ISR and goes to the CPU,
+    ; in reading order (first bit received at bit 0).
     ; Blocks when the FIFO is full -- the backpressure of local
     ; delivery.
     push block            side 0
