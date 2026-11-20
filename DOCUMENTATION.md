@@ -440,8 +440,10 @@ until `net_rearm()` -- hence the glitch immunity below.
 **SPI clock:** 8 SM cycles per SCK period, clock divider of the
 senders `SPI_CLKDIV` (`link_config.h`, default 2.0): **7.8 MHz** at
 125 MHz, below the limit of the RP2040's hardware SPI slave
-(clk_peri/12). 32 bits take ~4.1 us, ~240k packets/s per link -- the
-links are not the bottleneck, the CPU is.
+(clk_peri/12). 32 bits take ~4.1 us; measured on a single path
+**234k packets/s per link** (4.27 us per packet, 10.12). In the
+workload that limits e-cube at `max`; balanced is limited by the
+source's CPU (10.12).
 
 **Glitch immunity.** The first version sampled every SCK edge as soon as
 it came and changed DATA together with the falling SCK edge. On the
@@ -827,7 +829,12 @@ BENCHSTRAY slot=41 node=1001 path=... n=17 markers=0010
 `full` counts how often the send FIFO was full. If `full` is close to
 `loops`, the **link** is the bottleneck -- as it should be. If `full`
 stays small, the CPU did not keep up, and the measured rate is not that
-of the network; the analysis then warns.
+of the network; the analysis then warns. Exception: a sender whose
+passes are not much shorter than a packet takes on the link (transit
+with the polling SPI transport, a few hundred cycles per pass against
+534 per packet)
+finds room in most passes and still keeps the link busy -- then the
+rate equals that of the other paths (10.12).
 
 Usage: build and flash the firmware without options, then
 `tools/bench run [passes]`. Analysis -> `benchmark.csv`, slot mapping
@@ -1808,6 +1815,67 @@ unchanged (138.4k / 102.8k at balanced / e-cube `max`).
   reference times ~950k passes/s; the per-call figures are the reliable
   ones there.
 
+### 10.12 Single-path benchmark with SPI, and what limits `max` (`measurements/bench-pio`, `measurements/bench-spi`, `measurements/bench-spi-irq`)
+
+19 Nov 2026, one pass each (152 paths x 2 s), firmware without options
+except `--net`. All 152 paths without loss, gap or foreign traffic in
+all three transports.
+
+| Path type | PIO | spi | spi-irq |
+|---|---:|---:|---:|
+| source -> neighbour | 77 925 | 234 274 | 234 273 |
+| source -> 2-4 hops | 74 528 - 74 697 | 233 879 - 234 281 | 233 878 - 234 273 |
+| transit -> transit | 74 627 - 75 217 | 233 871 - 234 722 | 233 877 - 234 721 |
+| transit -> sink, 1 hop | 145 219 | 234 082 | 234 083 |
+| median over all paths | 74 644 | 234 031 | 234 032 |
+| send FIFO full in the passes of the sender: source / transit | 0.95 / 0.93 | 0.82 / 0.35 | 0.82 / 0.56 |
+
+- **PIO unchanged** against 10.1 (also after 10.11): the input stage
+  of a transit node (~75k/s) limits every path through it, the
+  injector -> sink alone reaches 145k.
+- **SPI: 234k packets/s on every path**, whatever its length and
+  whether the transit nodes forward by polling or by interrupt
+  (spread 0.4 %). 4.27 us per packet: 4.10 us for 32 bits at 7.8 MHz
+  plus ~21 cycles of framing and handshake. The link is the limit, not
+  the forwarding: 3.1 times PIO.
+- `analyze_bench.py` warns for 88 paths of `spi` that the sender found
+  room in its FIFO in most passes: the transit's polling pass (the
+  scan of the inputs alone 180-240 cycles, 10.9) is about half as long
+  as a packet on the link (534 cycles), so it refills a word in nearly
+  every pass. Same rate as `spi-irq`, so not a CPU limit (7.2).
+
+**What limits the maxima of the workload.** The source sends at `max`
+as fast as it can, with head-of-line blocking: a request whose first
+link is busy waits, and the pass counts `full`. Its 1.5 s send window
+has 187.5 M cycles. Fitting cycles = sent x S + full x F to the median
+WLTX of 10.9/10.10 (balanced and e-cube `max`, each transport on its
+own) gives in all three transports the same **S = 203 cycles per
+request sent and F = 96 per pass with the link busy** -- the source
+never idles, its cost per pass is the same C code everywhere.
+
+| | sent / slot | full / slot | source passes blocked | busiest link | limit |
+|---|---:|---:|---:|---:|---|
+| `spi-irq` balanced `max` (583.5k) | 875 265 | 104 814 | 11 % | 166.7k (71 % of 234k) | **CPU of the source** |
+| `spi-irq` e-cube `max` (456.3k) | 684 412 | 507 564 | 43 % | 228.1k (**97.5 %**) | **links 0000>0001 and 0111>1111** |
+| PIO balanced `max` (138.4k) | 207 606 | 1 507 259 | 88 % | -- | network (input stages) |
+| PIO e-cube `max` (102.8k) | 154 132 | 1 619 858 | 91 % | -- | network (input stages) |
+
+- **Balanced SPI is limited by the source's CPU:** ~203 cycles per
+  request; without any blocked pass at most 125 MHz / 203 = 616k. That
+  the CPU load meter cost throughput here (583k -> 556k, 10.7) fits:
+  every cycle taken from the source is a request not sent. More would
+  need a cheaper source loop or a second core sending.
+- **E-cube SPI is limited by two links:** e-cube sends half of all
+  requests over 0000>0001 (dimension 0 first) and half of all responses
+  over 0111>1111; at 456.3k both carry 228.1k, 97.5 % of the 234k of
+  the single path. `spi` reaches 448.3k (224k, 96 %).
+- **PIO is limited by the network**, the source finds the link busy in
+  ~90 % of its passes. Quantitatively the model (`analyze_workload.py`)
+  with 75k per input stage gives 273k / 156k, measured is half / two
+  thirds of that; the busiest node sees 39.5k / 51.4k arrivals, below
+  the 75k of a single input. The serial input stage (one token for all
+  inputs, 4.1) is the candidate, not yet modelled.
+
 ---
 
 ## 11. Open points
@@ -1870,6 +1938,9 @@ unchanged (138.4k / 102.8k at balanced / e-cube `max`).
       79 -> 24 cycles per pass, 93 -> 31 per word). The handler still
       finds ~1 word per interrupt, so batching would only help near
       `max`.
+- [ ] PIO workload maximum (138.4k / 102.8k) only reaches 51 / 66 % of
+      the capacity model; model the token ring of the input stage with
+      several active inputs (10.12).
 - [ ] Compensate the start offset of the nodes (~33 ms) in the source,
       so that the START window is fully available as drift reserve
       again.

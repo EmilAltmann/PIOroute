@@ -456,8 +456,10 @@ def main():
     not_full = [z for z in rows if z["rate"] > 0 and z["full_share"] < 0.5
                 and z["sender_sent"]]
     if not_full:
-        print(f"WARNING: for {len(not_full)} paths the sender's FIFO was "
-              f"mostly empty -- there the CPU limits, not the network.")
+        print(f"WARNING: for {len(not_full)} paths the sender found room "
+              f"in its FIFO in most passes -- either the CPU limits there, "
+              f"or its passes are not much shorter than a packet on the link "
+              f"(polling). Compare their rate with the other paths.")
         print()
 
     # ---------------- CSV ----------------
