@@ -5,7 +5,7 @@
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
                              [--fault NODE:extra:N] [--net pio|spi|spi-irq]
-                             [--cpuload] [--cycles] [--flash] [--dir DIRECTORY]
+                             [--cpuload] [--cycles [calls|passes]] [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -39,6 +39,8 @@ and cpuload.csv one line per board and slot.
 common/cycles.h): every transit node counts and times each interrupt
 of core 0 with SysTick and times its transport calls. The raw fields
 go into cycles.csv; tools/analyze_cycles.py turns them into tables.
+--cycles passes times whole passes of the main loop by kind instead
+(CUBE_CYCLES_PASS); tools/analyze_passes.py evaluates that.
 
 What the program does
 ---------------------
@@ -126,7 +128,8 @@ CPU_NOIRQ_S = const("cpuload.h", "CPULOAD_NOIRQ_MS") / 1000
 # Fields of the cycle accounting in WLNODE (common/cycles.h, transit/mode_workload.c).
 CYCLE_FIELDS = ("cyc_clk", "cyc_cal", "cyc_us", "cyc_wrapped", "cyc_rx",
                 "cyc_miss", "cyc_inj", "cyc_irq", "cyc_steal", "cyc_nested",
-                "cyc_core1", "net_fwd", "net_local", "xip_acc", "xip_hit")
+                "cyc_core1", "net_fwd", "net_local", "xip_acc", "xip_hit",
+                "cyc_pass", "cyc_pass_w", "cyc_bnd")
 
 # After a reset 15 boards re-enumerate. Disconnects and start messages
 # are expected within this window.
@@ -596,11 +599,11 @@ class LongRun:
             self.stop(f"board {b.addr} has transport '{f.get('net', 'pio')}', "
                       f"expected '{self.args.net}' -- start again with --flash")
             return
-        if (f.get("cycles") == "on") != self.args.cycles:
-            self.stop(f"board {b.addr} "
-                      f"{'has' if f.get('cycles') == 'on' else 'has no'}"
-                      f" cycle accounting, expected "
-                      f"{'with' if self.args.cycles else 'without'} --cycles"
+        want = {None: None, "calls": "on", "passes": "pass"}[self.args.cycles]
+        if f.get("cycles") != want:
+            self.stop(f"board {b.addr} has cycle accounting "
+                      f"'{f.get('cycles', 'off')}', expected '{want or 'off'}'"
+                      f" (--cycles {self.args.cycles or 'not given'})"
                       f" -- start again with --flash")
             return
         if (f.get("cpuload") == "on") != self.args.cpuload:
@@ -1184,7 +1187,8 @@ class LongRun:
           + (f", fault injection {self.args.fault}" if self.args.fault else "")
           + f", transport {self.args.net}"
           + (", CPU load meter" if self.args.cpuload else "")
-          + (", cycle accounting" if self.args.cycles else ""))
+          + ({"calls": ", cycle accounting",
+              "passes": ", cycle accounting per pass"}.get(self.args.cycles, "")))
         w("")
 
         w("## Overall balance\n")
@@ -1454,9 +1458,11 @@ def main():
     ap.add_argument("--cpuload", action="store_true",
                     help="firmware with the CPU load meter (CUBE_CPULOAD); "
                          "checked against the firmware")
-    ap.add_argument("--cycles", action="store_true",
+    ap.add_argument("--cycles", nargs="?", const="calls", default=None,
+                    choices=("calls", "passes"),
                     help="firmware with the cycle accounting on the transit "
-                         "nodes (CUBE_CYCLES); writes cycles.csv; "
+                         "nodes (CUBE_CYCLES; 'passes': per pass of the main "
+                         "loop, CUBE_CYCLES_PASS); writes cycles.csv; "
                          "checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))

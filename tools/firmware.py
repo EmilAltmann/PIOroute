@@ -5,7 +5,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
                         [--fault NODE:extra:N] [--net pio|spi|spi-irq] [--cpuload]
-                        [--cycles]
+                        [--cycles [calls|passes]]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -113,7 +113,9 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         cpuload: Workload: measure the CPU load of core 0
             (common/cpuload.h).
         cycles: Workload: cycle accounting of core 0 on the transit
-            nodes (common/cycles.h).
+            nodes (common/cycles.h): False/None = off, 'calls' (or
+            True) = time the transport calls, 'passes' = time whole
+            passes of the main loop (CUBE_CYCLES_PASS).
         log: Output function for progress and errors.
 
     Returns:
@@ -131,6 +133,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_NET={net}",
         f"-DCUBE_CPULOAD={'ON' if cpuload else 'OFF'}",
         f"-DCUBE_CYCLES={'ON' if cycles else 'OFF'}",
+        f"-DCUBE_CYCLES_PASS={'ON' if cycles == 'passes' else 'OFF'}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -145,7 +148,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
     if cpuload:
         description += ", CPU load meter"
     if cycles:
-        description += ", cycle accounting"
+        description += (", cycle accounting per pass" if cycles == "passes"
+                        else ", cycle accounting")
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -671,9 +675,12 @@ def _build_options(ap):
     ap.add_argument("--cpuload", action="store_true",
                     help="workload: measure the CPU load of core 0 "
                          "(common/cpuload.h)")
-    ap.add_argument("--cycles", action="store_true",
+    ap.add_argument("--cycles", nargs="?", const="calls", default=None,
+                    choices=("calls", "passes"),
                     help="workload: cycle accounting of core 0 on the "
-                         "transit nodes (common/cycles.h)")
+                         "transit nodes (common/cycles.h); 'calls' (default) "
+                         "times the transport calls, 'passes' whole passes "
+                         "of the main loop")
 
 
 def _addresses(values):

@@ -92,6 +92,9 @@ option(CUBE_CPULOAD "Workload: measure the CPU load of core 0" OFF)
 # counted and timed with SysTick, the transport calls of the mode timed
 # (common/cycles.h). Off, nothing of it is built in.
 option(CUBE_CYCLES "Workload: cycle accounting of core 0 on the transit nodes" OFF)
+# With it: time whole passes of the main loop by kind instead of the
+# transport calls (CYCLES_PASS, transit/mode_workload.c).
+option(CUBE_CYCLES_PASS "Workload: cycle accounting per pass of the main loop" OFF)
 
 # ============================================================
 # Transport layer
@@ -244,7 +247,13 @@ if(CUBE_CYCLES)
     if(NOT CUBE_MODE STREQUAL "workload")
         message(FATAL_ERROR "CUBE_CYCLES: only in the workload (CUBE_WORKLOAD=ON)")
     endif()
-    string(APPEND CUBE_BUILD_INFO " cycles=on")
+    if(CUBE_CYCLES_PASS)
+        string(APPEND CUBE_BUILD_INFO " cycles=pass")
+    else()
+        string(APPEND CUBE_BUILD_INFO " cycles=on")
+    endif()
+elseif(CUBE_CYCLES_PASS)
+    message(FATAL_ERROR "CUBE_CYCLES_PASS: only with CUBE_CYCLES=ON")
 endif()
 message(STATUS "Firmware identification: commit=${CUBE_COMMIT} ${CUBE_BUILD_INFO}")
 
@@ -292,6 +301,9 @@ function(cube_firmware target net_prefix)
 
     if(CUBE_CYCLES)
         target_compile_definitions(${target} PRIVATE CYCLES=1)
+        if(CUBE_CYCLES_PASS)
+            target_compile_definitions(${target} PRIVATE CYCLES_PASS=1)
+        endif()
     endif()
 
     if(NOT CUBE_FAULT STREQUAL "")

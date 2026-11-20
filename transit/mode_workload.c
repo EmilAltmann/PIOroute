@@ -47,7 +47,39 @@
  * "wait" is the time from a response being due to its handover to the
  * injector. With an empty network it stays close to zero; if it grows,
  * the network is congested behind this node.
+ *
+ * With CUBE_CYCLES_PASS (cycles.h) every pass of the loop is timed as a
+ * whole and booked by its kind: words fetched (0, 1, 2 or more) times
+ * the state of the oldest response (queue empty, waiting, due but the
+ * injector full, injected) -- see pass_kind().
  */
+
+#if CYCLES_PASS
+#define PASS_KINDS 12u                /**< 3 word counts x 4 queue states, see pass_kind() */
+
+/**
+ * @brief Kind of a pass of the main loop (CUBE_CYCLES_PASS).
+ *
+ * @param words    Words net_receive() delivered in this pass.
+ * @param queued   The queue held a response at the inject step.
+ * @param due      The oldest response was due.
+ * @param injected It was injected (the injector had room).
+ * @return 4 * min(words, 2) + (0 queue empty, 1 waiting, not due,
+ *         2 due but the injector full, 3 injected).
+ */
+static inline uint pass_kind(uint words, bool queued, bool due, bool injected)
+{
+    return 4u * (words < 2u ? words : 2u)
+           + (!queued ? 0u : !due ? 1u : injected ? 3u : 2u);
+}
+
+/**
+ * @brief Passes of the main loop by kind (pass_kind()).
+ */
+typedef struct {
+    cycles_op_t k[PASS_KINDS];        /**< count and cycles per kind */
+} pass_ops_t;
+#endif
 
 /**
  * @brief Slot report of the transit node, from core 0 to core 1.
@@ -92,6 +124,11 @@ typedef struct {
     uint32_t     xip_acc;         /**< XIP cache accesses, both cores */
     uint32_t     xip_hit;         /**< of which hits */
 #endif
+#if CYCLES_PASS
+    pass_ops_t   passes;          /**< passes of the main loop by kind */
+    uint32_t     pass_words;      /**< words in passes with 2 or more */
+    cycles_op_t  bnd;             /**< slot boundary passes */
+#endif
 #if FAULT_HERE
     uint32_t faults;              /**< extra strobe pulses given in this slot (fault.h) */
     uint32_t fault_sel;           /**< SELECT lines at the pulse, 0 = no packet under way */
@@ -107,16 +144,23 @@ static cycles_op_t cyc_rx_hit;        /**< net_receive() with a word, this slot 
 static cycles_op_t cyc_rx_miss;       /**< net_receive() without one, this slot */
 static cycles_op_t cyc_inject;        /**< net_inject(), this slot */
 #endif
+#if CYCLES_PASS
+static pass_ops_t  cyc_pass;          /**< passes of the main loop by kind, this slot */
+static uint32_t    cyc_pass_words;    /**< words fetched in passes with 2 or more */
+static cycles_op_t cyc_bnd;           /**< passes at the slot boundary (report, rearm) */
+#endif
 
 /**
  * @brief net_receive(), timed with CUBE_CYCLES (cycles.h).
+ *
+ * Not timed with CUBE_CYCLES_PASS: the pass around it is.
  *
  * @param word Destination.
  * @return As net_receive().
  */
 static inline bool receive(uint32_t *word)
 {
-#if CYCLES
+#if CYCLES && !CYCLES_PASS
     const cycles_mark_t m = cycles_start();
     const bool got = net_receive(word);
 
@@ -130,11 +174,13 @@ static inline bool receive(uint32_t *word)
 /**
  * @brief net_inject(), timed with CUBE_CYCLES (cycles.h).
  *
+ * Not timed with CUBE_CYCLES_PASS: the pass around it is.
+ *
  * @param word As net_inject().
  */
 static inline void inject(uint32_t word)
 {
-#if CYCLES
+#if CYCLES && !CYCLES_PASS
     const cycles_mark_t m = cycles_start();
 
     net_inject(word);
@@ -208,6 +254,17 @@ static void core1_main(void)
                        (unsigned long) r.words.local);
             }
 #endif
+#if CYCLES_PASS
+            printf(" cyc_pass=");
+            for (uint k = 0; k < PASS_KINDS; ++k) {
+                printf("%s%lu,%lu", k ? ";" : "",
+                       (unsigned long) r.passes.k[k].n,
+                       (unsigned long) r.passes.k[k].cyc);
+            }
+            printf(" cyc_pass_w=%lu cyc_bnd=%lu,%lu",
+                   (unsigned long) r.pass_words,
+                   (unsigned long) r.bnd.n, (unsigned long) r.bnd.cyc);
+#endif
 #if FAULT_HERE
             printf(" fault=%lu fault_sel=%lx fault_ready=%lu",
                    (unsigned long) r.faults, (unsigned long) r.fault_sel,
@@ -276,6 +333,9 @@ void mode_run(void)
     multicore_launch_core1(core1_main);
 
     while (true) {
+#if CYCLES_PASS
+        const cycles_mark_t pass_mark = cycles_start();
+#endif
         const uint64_t t   = time_us_64();
         const uint32_t t32 = (uint32_t) t;
 
@@ -304,6 +364,15 @@ void mode_run(void)
 
             cyc_rx_hit = cyc_rx_miss = cyc_inject = (cycles_op_t) { 0, 0 };
             cyc_t0 = t;
+#endif
+#if CYCLES_PASS
+            const pass_ops_t  cyc_p   = cyc_pass;
+            const uint32_t    cyc_pw  = cyc_pass_words;
+            const cycles_op_t cyc_b   = cyc_bnd;
+
+            cyc_pass = (pass_ops_t) { 0 };
+            cyc_pass_words = 0;
+            cyc_bnd = (cycles_op_t) { 0, 0 };
 #endif
             if (cur >= 0) {
                 const report_t r = {
@@ -337,6 +406,11 @@ void mode_run(void)
                     .wrapped   = cyc_wrapped,
                     .xip_acc   = xip_acc,
                     .xip_hit   = xip_hit,
+#endif
+#if CYCLES_PASS
+                    .passes    = cyc_p,
+                    .pass_words = cyc_pw,
+                    .bnd       = cyc_b,
 #endif
 #if FAULT_HERE
                     .faults    = faults,
@@ -383,6 +457,9 @@ void mode_run(void)
             fault_pending = fault_due(cur);
             fault_at = fault_time(&win);
 #endif
+#if CYCLES_PASS
+            cycles_op_end(&cyc_bnd, pass_mark);
+#endif
             continue;
         }
 
@@ -403,8 +480,14 @@ void mode_run(void)
 
         /* 1. Fetch requests. */
         uint32_t word;
+#if CYCLES_PASS
+        uint pass_words = 0;
+#endif
 
         while (receive(&word)) {
+#if CYCLES_PASS
+            pass_words++;
+#endif
             const uint32_t payload = word & ((1u << PAYLOAD_BITS) - 1u);
 
             if (cur < 0 ||
@@ -466,9 +549,16 @@ void mode_run(void)
         }
 
         /* 2. Inject a due response. */
-        if (q_count &&
-            (int32_t) (t32 - q_due[q_head]) >= 0 &&
-            !net_inject_full()) {
+        const bool due = q_count && (int32_t) (t32 - q_due[q_head]) >= 0;
+#if CYCLES_PASS
+        const bool queued = q_count != 0u;
+        bool injected = false;
+#endif
+
+        if (due && !net_inject_full()) {
+#if CYCLES_PASS
+            injected = true;
+#endif
 
             inject(resp_tpl |
                    (wl_response_payload(NODE_ADDRESS, q_seq[q_head])
@@ -485,5 +575,13 @@ void mode_run(void)
             q_head = (q_head + 1u) & (WL_QUEUE - 1u);
             q_count--;
         }
+
+#if CYCLES_PASS
+        if (pass_words >= 2u) {
+            cyc_pass_words += pass_words;
+        }
+        cycles_op_end(&cyc_pass.k[pass_kind(pass_words, queued, due, injected)],
+                      pass_mark);
+#endif
     }
 }

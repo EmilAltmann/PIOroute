@@ -57,10 +57,19 @@
  *   n * rt + c - n * ge.
  *
  * Only with CUBE_CYCLES=ON (CYCLES=1); without it nothing here exists.
+ *
+ * With CUBE_CYCLES_PASS=ON (CYCLES_PASS=1) the mode times whole passes
+ * of its main loop instead of the transport calls, by kind of pass
+ * (transit/mode_workload.c). Every cycle of core 0 is then in a pass,
+ * in an interrupt or in the few instructions between two passes.
  */
 
 #ifndef CYCLES
 #define CYCLES 0                      /**< 1: cycle accounting (set by CMake) */
+#endif
+
+#ifndef CYCLES_PASS
+#define CYCLES_PASS 0                 /**< 1: time whole passes, not the calls (set by CMake) */
 #endif
 
 #if CYCLES
