@@ -1745,8 +1745,8 @@ beyond idle passes, median over the slots):
 | fetch (passes with words) | 215 | 403 | 175 |
 | inject | 88 | 123 | 126 |
 | waiting for the due time | 385 | 190 | 384 |
-| interrupts | 5 | 5 | **1 070** |
-| total | 694 | 720 | 1 756 |
+| interrupts (true cost, without the shim) | 4 | 4 | **753** |
+| total | 693 | 720 | 1 439 |
 
 - **PIO costs per request what the SPI variants cost.** Without
   interrupts: PIO 694, polling 720, `spi-irq` 686. The ~460 cycles of
@@ -1770,9 +1770,15 @@ beyond idle passes, median over the slots):
   cycles more than `spi-irq` (`reverse32()` and the FIFO read against
   the ring; since 10.11 only ~10), an injected response ~40 cycles
   less.
-- **`spi-irq` pays ~1 070 cycles per request in interrupts**: ~4
-  forwarded words per request at this node, ~270 cycles each. PIO and
-  polling see only the ~25 other interrupts per second (10.9).
+- **`spi-irq` pays ~750 cycles per request in interrupts**: ~3
+  interrupts per request at this node, ~250 cycles each (entry, handler,
+  exit). PIO and polling see only the ~25 other interrupts per second
+  (10.9). The steal of the accounting is higher (~360 per interrupt):
+  it contains the shim's own ~107 cycles (`rts - rt`), which the
+  firmware without accounting does not have; `analyze_passes.py`
+  counts interrupts at their true cost and uses the steal only for the
+  gap. (Up to 2026-11-20 it used the steal here, and this table showed
+  1 070 / 1 756.)
 - **Rare kinds:** "due, but injector full" occurs below `max` almost
   never (< 0.01 % of the passes); at `max` with polling 0.03-0.21 such
   passes per request. With one or two passes of a kind in a slot the

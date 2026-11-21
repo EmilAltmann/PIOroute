@@ -23,8 +23,12 @@ has to be a small constant -- then every cycle of core 0 is accounted
 for.
 
 Per request: what all passes cost beyond an idle pass of the same node
-(no word, queue empty), plus the steal, divided by the requests -- the
-full cost of the workload and the transport on core 0. Split into:
+(no word, queue empty), plus the interrupts, divided by the requests --
+the full cost of the workload and the transport on core 0. The steal
+contains the shim's own ~107 cycles per interrupt (rts - rt), which the
+firmware without accounting does not have; the interrupts are
+therefore counted at their true cost, n * rt + handler - n * ge, as in
+analyze_cycles.py. Only the gap uses the steal as it was. Split into:
 fetch (passes with words), inject, injector full, waiting (passes
 that only find a response not yet due) and interrupts.
 
@@ -109,6 +113,9 @@ def parse_pass_row(r):
         "words2": int(r["cyc_pass_w"]),
         "bnd": (bnd_n, bnd_c - bnd_n * rd),
         "steal": base["steal"],
+        "irq": sum(v[1] for v in base["irqs"].values()),
+        "irq_n": sum(v[0] for v in base["irqs"].values()),
+        "irqs": base["irqs"],
         "requests": requests, "responses": responses,
         "passes": passes,
         # between two timed passes, per pass (includes rd of each pass)
@@ -169,10 +176,11 @@ def beyond_idle(r, idle):
         idle: Cycles of an idle pass (kind 0) at this node.
 
     Returns:
-        Sum over the kinds 1..11 of n * (cycles - idle), plus the steal.
+        Sum over the kinds 1..11 of n * (cycles - idle), plus the true
+        cost of the interrupts.
     """
     extra = sum(c - n * idle for n, c in r["kinds"][1:])
-    return extra + r["steal"]
+    return extra + r["irq"]
 
 
 def split(r, idle):
@@ -187,7 +195,7 @@ def split(r, idle):
     """
     return {"fetch": over(r, idle, range(STATES, KINDS)),
             "inject": over(r, idle, [3]), "full": over(r, idle, [2]),
-            "waiting": over(r, idle, [1]), "irq": r["steal"]}
+            "waiting": over(r, idle, [1]), "irq": r["irq"]}
 
 
 def over(r, idle, ks):
