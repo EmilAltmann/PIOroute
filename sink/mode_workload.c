@@ -69,7 +69,7 @@ static void core1_main(void)
                    "total=%lu stray=%lu inputs=%lu,%lu,%lu,%lu",
                    (unsigned) r.slot, (unsigned) r.pass,
                    wl_strategy_name(wl_strategy(r.slot)),
-                   (unsigned long) wl_rate[wl_level(r.slot)],
+                   (unsigned long) wl_rate(wl_level(r.slot)),
                    (unsigned long) sum,
                    (unsigned long) r.stray,
                    (unsigned long) r.input[0],

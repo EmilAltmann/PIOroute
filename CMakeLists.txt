@@ -49,6 +49,7 @@ set(CUBE_WL_ROT 0 CACHE STRING "Workload: rotate the dimensions by 0..3 (symmetr
 set(CUBE_WL_TARGETS 0x7FFE CACHE STRING "Workload: targets as a bit mask over the address")
 option(CUBE_WL_ECUBE_ONLY "Workload: e-cube only" OFF)
 option(CUBE_WL_BALANCED_ONLY "Workload: balanced table only" OFF)
+option(CUBE_WL_CURVE "Workload: fine level plan for load curves (common/workload.h)" OFF)
 
 # Node test: fire at all inputs of a single node from the source,
 # deliver part of it locally, forward the rest, and inject as well.
@@ -237,6 +238,12 @@ endif()
 if(NOT CUBE_NET STREQUAL "pio")
     string(APPEND CUBE_BUILD_INFO " net=${CUBE_NET}")
 endif()
+if(CUBE_WL_CURVE)
+    if(NOT CUBE_MODE STREQUAL "workload")
+        message(FATAL_ERROR "CUBE_WL_CURVE: only in the workload (CUBE_WORKLOAD=ON)")
+    endif()
+    string(APPEND CUBE_BUILD_INFO " levels=curve")
+endif()
 if(CUBE_CPULOAD)
     if(NOT CUBE_MODE STREQUAL "workload")
         message(FATAL_ERROR "CUBE_CPULOAD: only in the workload (CUBE_WORKLOAD=ON)")
@@ -297,6 +304,10 @@ function(cube_firmware target net_prefix)
 
     if(CUBE_CPULOAD)
         target_compile_definitions(${target} PRIVATE CPULOAD=1)
+    endif()
+
+    if(CUBE_WL_CURVE)
+        target_compile_definitions(${target} PRIVATE WL_CURVE=1)
     endif()
 
     if(CUBE_CYCLES)

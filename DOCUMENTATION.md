@@ -766,6 +766,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_NET`              | `pio`     | transport layer (4): `pio`, `spi` (SPI transport, 4) or `spi-irq` (SPI with forwarding by interrupt, 4). Appears in the `VERSION` line as `net=...` if not `pio`; not together with `CUBE_FAULT` |
 | `CUBE_CPULOAD`          | `OFF`     | workload: CPU load meter of core 0 (7.3). The `VERSION` line then carries `cpuload=on`, the slot reports `loops_send/quiet/noirq` |
 | `CUBE_CYCLES`           | `OFF`     | workload: cycle accounting of core 0 on the transit nodes (7.3). The `VERSION` line then carries `cycles=on`, `WLNODE` the `cyc_*` and `net_*` fields |
+| `CUBE_WL_CURVE`         | `OFF`     | workload: level plan for load curves, 194 levels instead of 12 (7.3). The `VERSION` line then carries `levels=curve` |
 | `CUBE_CYCLES_PASS`      | `OFF`     | workload, only with `CUBE_CYCLES=ON`: time whole passes of the main loop by kind instead of the transport calls (7.3). The `VERSION` line then carries `cycles=pass`, `WLNODE` also `cyc_pass`, `cyc_pass_w`, `cyc_bnd` |
 | `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
@@ -858,8 +859,9 @@ uniformly distributed processing time 0..`WL_DELAY_MAX_US` (100 us),
 | Parameter         | Value | Meaning |
 |-------------------|-------|---------|
 | `WL_LEVELS`       | 12    | load levels: 10k, 20k, 40k, 60k, 80k, 100k, 120k, 140k, 160k, 200k, 250k requests/s, 0 = as fast as possible |
+| `WL_LEVELS` with `CUBE_WL_CURVE` | 194 | level plan for load curves: 1k to 150k in steps of 1k, 160k to 580k in steps of 10k, max (`wl_rate()`) |
 | `WL_STRATEGIES`   | 2     | e-cube, balanced (interleaved, not one after the other) |
-| `WL_SLOTS`        | 24    | one pass = 48 s |
+| `WL_SLOTS`        | 24 (388) | one pass = 48 s (with `CUBE_WL_CURVE` 776 s) |
 | `WL_DELAY_MAX_US` | 100   | maximum processing time |
 | `WL_QUEUE`        | 256   | open requests per node, overflow = `dropped` |
 
@@ -1063,7 +1065,8 @@ Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
 (`CUBE_REARM=OFF`), `--fault NODE:extra:N` (`CUBE_FAULT`), `--net pio|spi|spi-irq`
 (`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`), `--cycles [calls|passes]`
-(`CUBE_CYCLES=ON`, with `passes` also `CUBE_CYCLES_PASS=ON`).
+(`CUBE_CYCLES=ON`, with `passes` also `CUBE_CYCLES_PASS=ON`), `--curve`
+(`CUBE_WL_CURVE=ON`).
 
 After the source (flashed last) has started, it resets the cube; every
 node then has to come onto USB anew. A node that is still on USB but
@@ -1158,6 +1161,7 @@ systemd-inhibit --what=sleep:idle python3 tools/longrun.py
 | `--fault SPEC`     | off      | firmware with `CUBE_FAULT=SPEC`, e.g. `0100:extra:4`, built or checked like `--no-rearm` |
 | `--net pio\|spi\|spi-irq` | `pio` | transport layer (`CUBE_NET`), built or checked like `--no-rearm`; the report names it under settings |
 | `--cpuload`        | off      | firmware with the CPU load meter (`CUBE_CPULOAD`, 7.3), built or checked like `--no-rearm`; the report gets a section "CPU load of core 0" per level and per board |
+| `--curve`          | off      | firmware with the level plan for load curves (`CUBE_WL_CURVE`, 7.3), built or checked like `--no-rearm`; set `--max-epoch` to a whole number of passes plus the lead time (2 passes: 26.1), so that every level is measured equally often |
 | `--cycles [calls\|passes]` | off | firmware with the cycle accounting (`CUBE_CYCLES`, 7.3; `passes`: by pass of the main loop, `CUBE_CYCLES_PASS`), built or checked like `--no-rearm`; writes `cycles.csv` |
 | `--dir DIR`        | `measurements/longrun-<date>` | output |
 
@@ -1246,6 +1250,7 @@ in `tools/cubelog.py`.
 | `analyze_edges.py`      | long run | error rate per target and route |
 | `analyze_cycles.py`     | long run with `--cycles` | `DIR[=LABEL] ...` side by side: calibration, transport cycles per second and per word, cycles per call, interrupts per second by source, per node; error-free slots only |
 | `analyze_passes.py`     | long run with `--cycles passes` | `DIR[=LABEL] ... [--all]` side by side: budget per pass (gap), cycles per pass by kind and share, per request by what the passes did (fetch, inject, waiting, interrupts), extra cost of a pass over an idle one; error-free slots only |
+| `analyze_curve.py`      | long run with `--cycles passes` (`--curve`) | `DIR[=LABEL] ... [--all] [--csv FILE] [--plot FILE]`: per level carried load, work and waiting share of the transit nodes (mean, busiest), transport IRQs/s, work per request; shares of the clock in the send window |
 | `check_docs.py`         | code | checks docstrings and Doxygen comments (section 1, conventions) |
 
 Every log line is readable on its own (`key=value`); the analysis needs

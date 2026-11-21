@@ -5,7 +5,8 @@
                              [--max-epoch MIN] [--max-skew-ms MS]
                              [--targets MASK] [--route R] [--no-rearm]
                              [--fault NODE:extra:N] [--net pio|spi|spi-irq]
-                             [--cpuload] [--cycles [calls|passes]] [--flash] [--dir DIRECTORY]
+                             [--cpuload] [--cycles [calls|passes]] [--curve]
+                             [--flash] [--dir DIRECTORY]
 
 Precondition: all 16 boards carry the workload firmware
 (-DCUBE_WORKLOAD=ON). --flash builds it and flashes all boards first.
@@ -34,6 +35,12 @@ common/cpuload.h): every board counts the passes of its main loop in
 the send window, in a quiet window and with interrupts off. The report
 then has a section "CPU load of core 0" per load level and per node,
 and cpuload.csv one line per board and slot.
+
+--curve runs it with the fine level plan for load curves
+(CUBE_WL_CURVE, common/workload.h): 194 levels instead of 12, one pass
+of the slot plan takes 776 s instead of 48 s. Set --max-epoch to a
+whole number of passes plus the lead time (2 passes: 26.1), so that
+every level is measured equally often.
 
 --cycles runs it with the cycle accounting (CUBE_CYCLES,
 common/cycles.h): every transit node counts and times each interrupt
@@ -119,7 +126,6 @@ T = list(range(1, 15))
 SLOT_S = SLOT_MS / 1000
 WINDOW_S = SLOT_SEND_MS / 1000
 EPOCH_S = SLOT_EPOCH_MS / 1000
-SLOTS = const("workload.h", "WL_LEVELS") * const("workload.h", "WL_STRATEGIES")
 
 # Windows of the CPU load meter (common/cpuload.h); send = WINDOW_S.
 CPU_QUIET_S = const("cpuload.h", "CPULOAD_QUIET_MS") / 1000
@@ -604,6 +610,13 @@ class LongRun:
             self.stop(f"board {b.addr} has cycle accounting "
                       f"'{f.get('cycles', 'off')}', expected '{want or 'off'}'"
                       f" (--cycles {self.args.cycles or 'not given'})"
+                      f" -- start again with --flash")
+            return
+        if (f.get("levels") == "curve") != self.args.curve:
+            self.stop(f"board {b.addr} has the "
+                      f"{'curve' if f.get('levels') == 'curve' else 'default'}"
+                      f" level plan, expected "
+                      f"{'with' if self.args.curve else 'without'} --curve"
                       f" -- start again with --flash")
             return
         if (f.get("cpuload") == "on") != self.args.cpuload:
@@ -1187,6 +1200,7 @@ class LongRun:
           + (f", fault injection {self.args.fault}" if self.args.fault else "")
           + f", transport {self.args.net}"
           + (", CPU load meter" if self.args.cpuload else "")
+          + (", level plan for load curves" if self.args.curve else "")
           + ({"calls": ", cycle accounting",
               "passes": ", cycle accounting per pass"}.get(self.args.cycles, "")))
         w("")
@@ -1464,6 +1478,9 @@ def main():
                          "nodes (CUBE_CYCLES; 'passes': per pass of the main "
                          "loop, CUBE_CYCLES_PASS); writes cycles.csv; "
                          "checked against the firmware")
+    ap.add_argument("--curve", action="store_true",
+                    help="firmware with the fine level plan for load curves "
+                         "(CUBE_WL_CURVE); checked against the firmware")
     ap.add_argument("--dir", default=str(
         ROOT / "measurements" / f"longrun-{datetime.now():%Y%m%d-%H%M%S}"))
     args = ap.parse_args()
@@ -1480,7 +1497,8 @@ def main():
         if not firmware.deploy("workload", targets=args.targets,
                                route=args.route, rearm=not args.no_rearm,
                                fault=args.fault, net=args.net,
-                               cpuload=args.cpuload, cycles=args.cycles):
+                               cpuload=args.cpuload, cycles=args.cycles,
+                               curve=args.curve):
             sys.exit("Build or flash failed")
         time.sleep(3)
 

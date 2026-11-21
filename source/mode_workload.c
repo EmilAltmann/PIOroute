@@ -73,7 +73,7 @@ static void core1_main(void)
                    (unsigned) r.slot, (unsigned) r.pass, (unsigned) WL_ROT,
                    (unsigned) WL_TARGET_MASK,
                    wl_strategy_name(wl_strategy(r.slot)),
-                   (unsigned long) wl_rate[wl_level(r.slot)],
+                   (unsigned long) wl_rate(wl_level(r.slot)),
                    (unsigned long) r.sent,
                    (unsigned long) r.full,
                    (unsigned long) r.late_us);
@@ -224,7 +224,7 @@ void mode_run(void)
                     first_dim[x] = dims[0];
                 }
 
-                rate = wl_rate[wl_level(now.slot)];
+                rate = wl_rate(wl_level(now.slot));
                 interval_q8 = rate ? ((1000000ull << 8) / rate) : 0u;
                 next_q8 = win.send_a << 8;
             }

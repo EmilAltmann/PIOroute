@@ -215,7 +215,7 @@ static void core1_main(void)
                    "word=%08lx pc_error=%08lx pc_end=%08lx",
                    (unsigned) r.slot, (unsigned) r.pass, here,
                    wl_strategy_name(wl_strategy(r.slot)),
-                   (unsigned long) wl_rate[wl_level(r.slot)],
+                   (unsigned long) wl_rate(wl_level(r.slot)),
                    (unsigned long) r.rx,
                    (unsigned long) r.gaps,
                    (long) r.first,

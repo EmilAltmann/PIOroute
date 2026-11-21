@@ -5,7 +5,7 @@ All other tools (bench, cube, bootsel, longrun.py) call it.
     firmware.py build   [--workload | --nodetest ADDR|all]
                         [--targets MASK] [--route R] [--rot N] [--no-rearm]
                         [--fault NODE:extra:N] [--net pio|spi|spi-irq] [--cpuload]
-                        [--cycles [calls|passes]]
+                        [--cycles [calls|passes]] [--curve]
     firmware.py flash   [--uf2 FILE] [--ser SER] [--force]
                         [all | ADDR ...]
     firmware.py deploy  [build options] [all | ADDR ...]
@@ -96,7 +96,7 @@ def build_env():
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
           rearm=True, fault="", net="pio", cpuload=False, cycles=False,
-          log=print):
+          curve=False, log=print):
     """Build the firmware, all test mode options set explicitly.
 
     Args:
@@ -116,6 +116,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
             nodes (common/cycles.h): False/None = off, 'calls' (or
             True) = time the transport calls, 'passes' = time whole
             passes of the main loop (CUBE_CYCLES_PASS).
+        curve: Workload: fine level plan for load curves
+            (CUBE_WL_CURVE, common/workload.h).
         log: Output function for progress and errors.
 
     Returns:
@@ -134,6 +136,7 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
         f"-DCUBE_CPULOAD={'ON' if cpuload else 'OFF'}",
         f"-DCUBE_CYCLES={'ON' if cycles else 'OFF'}",
         f"-DCUBE_CYCLES_PASS={'ON' if cycles == 'passes' else 'OFF'}",
+        f"-DCUBE_WL_CURVE={'ON' if curve else 'OFF'}",
     ]
     description = {"bench": "single-path benchmark",
                    "workload": f"workload (targets {targets}, routing {route}, "
@@ -150,6 +153,8 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
     if cycles:
         description += (", cycle accounting per pass" if cycles == "passes"
                         else ", cycle accounting")
+    if curve:
+        description += ", level plan for load curves"
     log(f"Building {description} ...")
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
@@ -668,7 +673,7 @@ def deploy(mode="bench", addresses=None, log=print, **build_options):
         addresses: List of addresses; None means all 16.
         log: Output function.
         **build_options: Further arguments for build() (dut, targets,
-            route, rot, rearm, fault, net, cpuload, cycles).
+            route, rot, rearm, fault, net, cpuload, cycles, curve).
 
     Returns:
         True if building and flashing all boards succeeded.
@@ -715,6 +720,10 @@ def _build_options(ap):
                          "transit nodes (common/cycles.h); 'calls' (default) "
                          "times the transport calls, 'passes' whole passes "
                          "of the main loop")
+    ap.add_argument("--curve", action="store_true",
+                    help="workload: fine level plan for load curves, 1000/s "
+                         "steps to 150k, 10000/s to 580k, max "
+                         "(common/workload.h)")
 
 
 def _addresses(values):
@@ -765,7 +774,8 @@ def main():
                 "workload" if args.workload else "bench")
         opts = dict(dut=args.nodetest or "all", targets=args.targets,
                     route=args.route, rot=args.rot, rearm=not args.no_rearm, fault=args.fault,
-                    net=args.net, cpuload=args.cpuload, cycles=args.cycles)
+                    net=args.net, cpuload=args.cpuload, cycles=args.cycles,
+                    curve=args.curve)
         if args.command == "build":
             return 0 if build(mode, **opts) else 1
         ok = deploy(mode, _addresses(args.addresses), **opts)

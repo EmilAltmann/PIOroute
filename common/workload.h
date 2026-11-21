@@ -60,14 +60,62 @@
 /* Slot plan                                                     */
 /* ------------------------------------------------------------ */
 
-/* Offered load in requests per second; 0 = as fast as possible. */
-#define WL_LEVELS 12u                 /**< Number of load levels */
+/*
+ * Offered load in requests per second; 0 = as fast as possible.
+ *
+ * Two plans: the default with 12 coarse levels, and with WL_CURVE
+ * (CUBE_WL_CURVE) a fine one for load curves -- 1000/s steps up to
+ * WL_CURVE_FINE_MAX, 10000/s steps up to WL_CURVE_COARSE_MAX, then
+ * as fast as possible.
+ */
+#ifndef WL_CURVE
+#define WL_CURVE 0                    /**< 1: fine level plan for load curves (set by CMake) */
+#endif
+#define WL_LEVELS_DEFAULT 12u         /**< Number of load levels, default plan */
+#define WL_CURVE_FINE_STEP 1000u      /**< Curve: step up to WL_CURVE_FINE_MAX in requests/s */
+#define WL_CURVE_FINE_MAX 150000u     /**< Curve: last level of the fine steps */
+#define WL_CURVE_COARSE_STEP 10000u   /**< Curve: step above WL_CURVE_FINE_MAX */
+#define WL_CURVE_COARSE_MAX 580000u   /**< Curve: last level of the coarse steps */
+/** Number of fine levels of the curve plan */
+#define WL_CURVE_FINE (WL_CURVE_FINE_MAX / WL_CURVE_FINE_STEP)
+/** Number of coarse levels of the curve plan */
+#define WL_CURVE_COARSE \
+    ((WL_CURVE_COARSE_MAX - WL_CURVE_FINE_MAX) / WL_CURVE_COARSE_STEP)
+/** Number of load levels, curve plan (fine + coarse + max) */
+#define WL_LEVELS_CURVE (WL_CURVE_FINE + WL_CURVE_COARSE + 1u)
 
-/** Offered load per level in requests/s; 0 = as fast as possible */
-static const uint32_t wl_rate[WL_LEVELS] = {
+#if WL_CURVE
+#define WL_LEVELS WL_LEVELS_CURVE     /**< Number of load levels */
+#else
+#define WL_LEVELS WL_LEVELS_DEFAULT   /**< Number of load levels */
+#endif
+
+/** Offered load per level of the default plan in requests/s; 0 = max */
+static const uint32_t wl_rate_default[WL_LEVELS_DEFAULT] = {
      10000u,  20000u,  40000u,  60000u,  80000u, 100000u,
     120000u, 140000u, 160000u, 200000u, 250000u,       0u
 };
+
+/**
+ * @brief Offered load of a level.
+ *
+ * @param level Level 0 .. WL_LEVELS - 1.
+ * @return Requests per second; 0 = as fast as possible.
+ */
+static inline uint32_t wl_rate(uint level)
+{
+    if (!WL_CURVE) {
+        return wl_rate_default[level];
+    }
+    if (level < WL_CURVE_FINE) {
+        return (level + 1u) * WL_CURVE_FINE_STEP;
+    }
+    if (level < WL_CURVE_FINE + WL_CURVE_COARSE) {
+        return WL_CURVE_FINE_MAX
+               + (level - WL_CURVE_FINE + 1u) * WL_CURVE_COARSE_STEP;
+    }
+    return 0u;
+}
 
 /**
  * Routing strategies.
@@ -117,7 +165,7 @@ static const uint32_t wl_rate[WL_LEVELS] = {
  * @brief Load level of a slot.
  *
  * @param slot Slot in the pass.
- * @return Index into wl_rate[].
+ * @return Level for wl_rate().
  */
 static inline uint wl_level(uint slot)    { return slot / WL_STRATEGIES; }
 /**
