@@ -1065,6 +1065,12 @@ Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 (`CUBE_NET`), `--cpuload` (`CUBE_CPULOAD=ON`), `--cycles [calls|passes]`
 (`CUBE_CYCLES=ON`, with `passes` also `CUBE_CYCLES_PASS=ON`).
 
+After the source (flashed last) has started, it resets the cube; every
+node then has to come onto USB anew. A node that is still on USB but
+did not restart did not see the RUN pulse (section 2); flashing then
+fails with "did not restart (RUN line?)" instead of starting a run in
+which the nodes' clocks do not match the source's (2026-11-20).
+
 **`picotool load` is not used.** An aborted write left half images on
 `0011` and `0100`, with which the boards no longer got as far as USB
 (rescue only by flash_nuke by hand).

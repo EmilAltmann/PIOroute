@@ -557,33 +557,67 @@ def _flash_board(address, uf2, ser, force, log):
         raise FlashError(f"came back as {Path(device).name} -- wrong image?")
 
 
+def restarted_since(ser, t0):
+    """Whether a board came onto USB anew after a point in time.
+
+    A board that restarts drops off USB and enumerates again; udev then
+    creates its link under /dev/serial/by-id/ anew. A board that kept
+    running keeps its old link.
+
+    Args:
+        ser: Flash serial number.
+        t0: Point in time (time.time()).
+
+    Returns:
+        True if its device link is younger than t0.
+    """
+    link = tty(ser)
+    try:
+        return bool(link) and os.lstat(link).st_mtime >= t0
+    except OSError:
+        return False
+
+
 def await_cube_reset(log=print):
     """Trigger the start reset of the freshly flashed source right away.
 
     Briefly opens the console of the source -- then it does not wait
     8 s for one but resets the cube immediately -- and waits until all
-    nodes are back on USB afterwards.
+    nodes are back on USB afterwards. Every node has to have restarted,
+    i.e. enumerated anew: one that is merely still on USB did not see
+    the pulse on the RUN line (section 2 of DOCUMENTATION.md), and its
+    clock would not match the source's.
 
     Args:
         log: Output function.
+
+    Raises:
+        FlashError: Nodes missing or not restarted after the reset.
     """
     sers = serials()
     source = tty(sers.get(SOURCE, "-"))
     if not source:
         return
+    t0 = time.time()
     try:
         fd = os.open(source, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         time.sleep(2.0)             # console open -> reset after ~0.6 s
         os.close(fd)
     except OSError:
         pass
-    nodes = [s for a, s in sers.items() if a != SOURCE]
+    nodes = {a: s for a, s in sers.items() if a != SOURCE}
     time.sleep(1.0)
-    if wait_for(lambda: all(tty(s) for s in nodes), 20, step=0.5):
-        log("Cube reset after the start of the source, all nodes present")
-    else:
-        missing = [a for a, s in sers.items() if a != SOURCE and not tty(s)]
-        log(f"not on USB after the cube reset: {' '.join(missing)}")
+    if not wait_for(lambda: all(restarted_since(s, t0)
+                                for s in nodes.values()), 20, step=0.5):
+        missing = [a for a, s in nodes.items() if not tty(s)]
+        stale = [a for a, s in nodes.items()
+                 if tty(s) and not restarted_since(s, t0)]
+        raise FlashError(
+            "cube reset incomplete --"
+            + (f" not on USB: {' '.join(missing)}" if missing else "")
+            + (f" did not restart (RUN line?): {' '.join(stale)}"
+               if stale else ""))
+    log("Cube reset after the start of the source, all nodes restarted")
 
 
 def flash(addresses, uf2=None, ser=None, force=False, log=print):
