@@ -1893,10 +1893,103 @@ never idles, its cost per pass is the same C code everywhere.
   the 75k of a single input. The serial input stage (one token for all
   inputs, 4.1) is the candidate, not yet modelled.
 
+### 10.13 A/B long-run test, PIO against `spi-irq` (`measurements/ab-20261121`)
+
+21/22 Nov 2026, firmware `b47d2d1`, eight alternating blocks of 2 h
+(PIO first), default plan (12 levels x 2 routings, 2 s slots), 30 min
+epochs. Before the run two wiring faults were found and removed: an
+unplugged RUN line (nodes missed the cube reset) and a scrap of wire
+under the `0100` socket that intermittently shorted GP10 and GP13 of
+edge `0000 -> 0100`. Afterwards the single-path benchmark was clean on
+all 152 paths.
+
+| | PIO | `spi-irq` |
+|---|---:|---:|
+| complete slots | 14 278 | 14 260 |
+| faulty slots | 5 | 0 |
+| requests sent | 1.82 x 10^9 | 3.02 x 10^9 |
+| packets lost | 8 223 | 0 |
+| balanced `max`, range of the block medians | 138 440 - 138 461 | 583 454 - 583 491 |
+| e-cube `max`, range of the block medians | 102 842 - 102 868 | 456 312 - 456 368 |
+| longest wait of a due response | 194 us | 5 020 us |
+
+- **Throughput is stable:** the block medians of `max` differ by at
+  most 0.03 %, so drift between the blocks plays no role.
+- `spi-irq` carries 4.2 times (balanced) and 4.4 times (e-cube) the
+  load of PIO. The waiting times are not like for like, since each
+  transport reaches them at its own load.
+- Of all resets in the A/B blocks and the curves (10.14), three were
+  unplanned, all with `spi-irq` and all about 20 s after an epoch
+  start, at low load: `1100` lost USB once, `0011` stopped reporting
+  twice. The cause is not known.
+
+### 10.14 Load curves of the transit nodes (`measurements/curve-pio`, `measurements/curve-spi`, `measurements/curve-spi-irq`)
+
+22/23 Nov 2026, 8 h per transport, `--curve --cycles passes`: 194
+levels (1k..150k in 1k steps, 160k..580k in 10k steps, `max`) x 2
+routings, 25-41 error-free slots per level. Work is the share of the
+clock in the send window, with interrupts at their true cost (10.10)
+and without the waiting for due responses.
+
+| | PIO | `spi` | `spi-irq` |
+|---|---:|---:|---:|
+| work per request at 100k/s, cycles | 280 | 529 | 1 061 |
+| mean work per 100k/s carried | 1.57 % | 3.02 % | 5.93 % |
+| busiest node per 100k/s, balanced | 1.66 % | 3.23 % | 7.77 % |
+| busiest node per 100k/s, e-cube | 1.66 % | 3.33 % | 11.77 % |
+| balanced `max`: responses/s | 138 470 | 584 726 | 584 712 |
+| balanced `max`: work, mean / busiest | 2.20 / 2.33 % | 18.33 / 20.07 % | 33.98 / 43.32 % |
+| e-cube `max`: responses/s | 102 869 | 448 925 | 456 236 |
+| e-cube `max`: work, mean / busiest | 1.65 / 1.74 % | 14.21 / 18.14 % | 27.68 / 62.42 % |
+
+- **The load is linear in the carried traffic** in all three
+  transports. Polling costs about twice the CPU of PIO, interrupts
+  about four times.
+- **No transport is limited by the CPU of the transit nodes.** Even
+  the busiest node (`0111`, e-cube, `spi-irq`) stays at 62 %. The
+  limits are those of 10.12.
+- **E-cube concentrates the interrupt load:** at 100k/s its busiest
+  node does 2.1 times the mean work (12.54 % against 6.05 %), with
+  balanced routing 1.3 times (8.08 % against 6.07 %).
+- **The paced source ends at ~367k/s (balanced) and ~363k/s (e-cube)
+  with SPI.** Unpaced, the same network carries 585k and 449-456k, so
+  this plateau is the cost of the Poisson pacing in the source (~340
+  cycles per request against ~203 unpaced, 10.12), not a network limit.
+  The levels from 370k to 580k therefore all measure the same load, and
+  the range between ~367k and `max` is not covered by the curve.
+
+### 10.15 Rare faults with PIO: bit slip on `0000 -> 1000`
+
+Over all runs of 10.13 and 10.14, **9 of 28 539 PIO slots were faulty,
+against 0 of 42 753 SPI slots** (`spi` and `spi-irq`, 8.56 x 10^9
+requests over the same wires). PIO lost 13 436 of 3.58 x 10^9 packets
+(3.7 ppm). All 9 slots had an offered load of at least 100k/s, which
+applies to 49 % of the PIO slots.
+
+- **Three slots hold 13 430 of the lost packets.** In each, the first
+  stray words at `1000`, `1100` and `1101` are requests to `1000`
+  shifted by 1, 3 and 5 bits (in two of the slots also at `1110`).
+  That is the series of a bit lost on the edge `0000 -> 1000`, the
+  signature of 10.4. In one of the three (`curve-pio`, epoch 7) the
+  responses of `0001` were disturbed as well (531 gaps at the sink).
+- **The other six slots lost one packet each:** four responses at the
+  sink (three from `0011`, one from `0101`), two requests to `1101`.
+  They show no common edge.
+- Each faulty slot healed by itself at the next slot change; no reset
+  was needed.
+
+Not settled: whether the slip comes from the PIO receiver or from the
+edge. That SPI stayed clean on the same wires points to the PIO path
+but does not prove it, since SPI has a different timing on the line.
+The statistics treat the slots as independent (Fisher, one-sided:
+p = 0.0003 for PIO against SPI), although the faults cluster in time.
+
 ---
 
 ## 11. Open points
 
+- [ ] Find the cause of the rare PIO bit slip on `0000 -> 1000` (10.15),
+      with a targeted test of this edge under load.
 - [ ] Check the old source Pico (noted in `tools/boards.retired`) on a
       test bench, to tell board and cable apart as the cause.
 - [ ] Decouple the input stage (hand the token on after reception
