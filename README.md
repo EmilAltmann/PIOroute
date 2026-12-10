@@ -46,7 +46,7 @@ python3 tools/firmware.py deploy
 tools/bench run 1
 
 # Workload overnight (builds and flashes by itself)
-systemd-inhibit --what=sleep:idle python3 tools/longrun.py --flash
+systemd-inhibit --what=sleep:idle:handle-lid-switch python3 tools/longrun.py --flash
 
 # Node test for node 1110 (builds and flashes by itself)
 tools/bench node 1110 3

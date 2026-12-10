@@ -1,6 +1,6 @@
 # PIO cube: setup, protocol, tools
 
-As of: 2026-10-15. This document records what the setup looks like,
+As of: 2026-12-10. This document records what the setup looks like,
 how the nodes talk to each other, which assumptions were made and
 where the limits are. It is meant to be extended -- please put new
 findings into the matching section, open questions into
@@ -24,6 +24,8 @@ Introduction and quick start: [README.md](README.md).
 10. [Results and findings](#10-results-and-findings)
 11. [Open points](#11-open-points)
 12. [Planning: next benchmarks](#12-planning-next-benchmarks)
+
+Appendix A: [PIO programs, instruction by instruction](#appendix-a-pio-programs-instruction-by-instruction)
 
 ---
 
@@ -139,6 +141,23 @@ static inline bool net_link_free(uint dim);
 something is missing and then ends with exit code 1. Run it before
 every commit.
 
+### What is not in the repository
+
+When the project moves to another machine or repository, these parts
+have to be carried over or recreated by hand:
+
+| Part | Where | Why not in git | On a new machine |
+|---|---|---|---|
+| measurement data | `measurements/` (about 1.4 GB) | large, time stamps and device data | copy if the runs cited in section 10 should stay available; the results themselves are in this document |
+| board mapping | `tools/boards.map`, `tools/ports.map`, `tools/boards.retired` | serial numbers and USB ports of this setup | recreate from the `*.example` templates (8.5); `ports.map` again after every replugging |
+| factory reset image | `tools/flash_nuke.uf2` | third-party binary | download from pico-examples (README) |
+| build directory | `build/` | absolute paths of this machine | rebuilt by `tools/firmware.py` |
+| measurement plans | `measurements/plan-*/plan.py`, `measurements/rot-20261124/*.sh` | belong to their runs | the commands they ran are given in 10.13, 10.14 and 10.16 |
+| git worktree | `measurements/plan-20261121/tree` | checkout of b47d2d1 for the plan of 10.13/10.14 | do not copy; remove with `git worktree remove` (11) |
+
+System settings outside the project: Pico SDK 2.3.0 (README),
+ModemManager disabled (8.6), USB topology (2).
+
 ---
 
 ## 2. Hardware setup
@@ -206,9 +225,13 @@ boards. In addition, a common ground connects all 16 boards.
 
 ### Power supply and USB
 
-- All 16 boards are connected by USB to the measurement PC (several
-  hubs, one of them externally powered). USB serves for power,
-  flashing and recording at the same time.
+- All 16 boards are connected by USB to the measurement PC. USB
+  serves for power, flashing and recording at the same time.
+- Since 2026-11-12 (afternoon) all 16 boards hang on **one** USB hub,
+  in address order. Before, they were spread over several hubs, one of
+  them externally powered. `tools/ports.map` was rewritten then; USB
+  disconnects and reconnects in runs before and after the change are
+  not directly comparable.
 - Ground was additionally distributed (last improved 2026-10-14);
   contact resistances of the jumper wires are mostly 1-8 ohms, wire
   length about 10 cm.
@@ -365,6 +388,10 @@ threshold of the other side.
 ---
 
 ## 4. Node structure in PIO
+
+This section describes the structure of the nodes. Every PIO program is
+explained instruction by instruction, including the basics of PIO, in
+[Appendix A](#appendix-a-pio-programs-instruction-by-instruction).
 
 ### Transport layer (`common/net.h`, `CUBE_NET`)
 
@@ -1145,8 +1172,11 @@ time) endlessly, analyzes every slot right away and resets the cube by
 itself on disturbances.
 
 ```bash
-systemd-inhibit --what=sleep:idle python3 tools/longrun.py
+systemd-inhibit --what=sleep:idle:handle-lid-switch python3 tools/longrun.py
 ```
+
+`handle-lid-switch` matters on a laptop: without it, closing the lid
+still suspends the machine and ends the run.
 
 | Option             | Default  | Effect |
 |--------------------|----------|--------|
@@ -1251,6 +1281,7 @@ in `tools/cubelog.py`.
 | `analyze_cycles.py`     | long run with `--cycles` | `DIR[=LABEL] ...` side by side: calibration, transport cycles per second and per word, cycles per call, interrupts per second by source, per node; error-free slots only |
 | `analyze_passes.py`     | long run with `--cycles passes` | `DIR[=LABEL] ... [--all]` side by side: budget per pass (gap), cycles per pass by kind and share, per request by what the passes did (fetch, inject, waiting, interrupts), extra cost of a pass over an idle one; error-free slots only |
 | `analyze_curve.py`      | long run with `--cycles passes` (`--curve`) | `DIR[=LABEL] ... [--all] [--csv FILE] [--plot FILE]`: per level carried load, work and waiting share of the transit nodes (mean, busiest), transport IRQs/s, work per request; shares of the clock in the send window |
+| `flows.py`              | configuration, no measurement | `MASK [--rot N] [--route R] [--node ADDR ...]`: which requests and responses enter and leave every node on which dimension, with their share of the source's requests; for planning targeted tests (10.16) |
 | `check_docs.py`         | code | checks docstrings and Doxygen comments (section 1, conventions) |
 
 Every log line is readable on its own (`key=value`); the analysis needs
@@ -1984,12 +2015,150 @@ but does not prove it, since SPI has a different timing on the line.
 The statistics treat the slots as independent (Fisher, one-sided:
 p = 0.0003 for PIO against SPI), although the faults cluster in time.
 
+Follow-up: 10.16 localizes the whole-packet losses under rotation 1 to
+the edge `0100 -> 1100`. The six single losses above all lie on routes
+that cross dimension 3, but so does every request to a `1xxx` node and
+every response from a `0xxx` node, so this alone does not single out
+dimension 3.
+
+### 10.16 Rotation and stage tests: lost packets on `0100 -> 1100` (`measurements/rot-20261124`)
+
+Goal: find out whether the rare PIO faults of 10.15 follow the traffic
+pattern or stay at a place in the setup. All runs used PIO, the default
+plan (12 levels x e-cube/balanced), 2 s slots and firmware e6aef96.
+Each stage was flashed with `tools/firmware.py deploy --workload --net
+pio --rot R --targets MASK` and run with `tools/longrun.py --hours 0.5
+--net pio --targets MASK` (rotation: `CUBE_WL_ROT`, 7.1 and the comment
+in `common/workload.h`).
+
+**What a rotation does and does not separate.** `WL_ROT = r` renames
+dimension d to d + r: the routes move to other physical edges, but
+every board keeps its pins, its input dimensions and its place in the
+token ring. A fault that stays at a physical edge is therefore tied to
+that edge -- its wires **or** anything in the firmware that depends on
+the dimension or the pin numbers. A rotation alone cannot tell these
+two apart.
+
+**First rotation block** (rotation 1, all 14 targets, planned 8 x 2 h
+alternating with rotation 3): stopped after 9 minutes. 19 of 267 slots
+were faulty, all with balanced routing, from 60k/s up. 23 requests to
+`1100` and 20 to `1101` were lost, with no stray words. Under rotation
+1 balanced, exactly these two flows share the edge `0100 -> 1100`.
+
+**Single-path benchmark** (`measurements/bench-20261124-e0100-1100`, 6
+passes): all 152 paths clean, including the 10 paths over
+`0100 > 1100` (about 6.7 million packets at ~75k/s). The edge alone,
+without competing traffic, is clean.
+
+**Stages** (30 min each, the default plan with a target mask). In each
+case "lost" means whole requests missing at their target; every faulty
+slot lost one or two packets, no stray words, no misdeliveries, and
+the next slot was clean again.
+
+| Stage | Rotation | Targets (mask) | Faulty slots, balanced | Faulty, e-cube | Lost |
+|---|---:|---|---:|---:|---|
+| 1 | 1 | `1100`, `1101` (`0x3000`) | 0 / 439 | 0 / 439 | -- |
+| 2 | 1 | `1000`, `1100`, `1101`, `1110` (`0x7100`) | 23 / 443 | 0 / 443 | 27 requests (16 to `1100`, 11 to `1101`) |
+| 3a | 1 | `1100`, `1110` (`0x5000`) | 1 / 444 | 0 / 443 | 1 request to `1100` |
+| 3b | 1 | `1000`, `1100`, `1101` (`0x3100`) | 0 / 445 | 0 / 445 | -- |
+| 4 | 0 | `0100`, `0110`, `0111`, `1110` (`0x40D0`) | 0 / 444 | 0 / 444 | -- |
+| 5 | 1 | as stage 2 (`0x7100`) | 9 / 444 | 0 / 443 | 9 requests (4 to `1100`, 5 to `1101`) |
+
+Flows at node `1100` under rotation 1, balanced (`tools/flows.py MASK
+--rot 1 --route balanced --node 1100`):
+
+| Stage | Input D3 from `0100` | Input D2 from `1000` | Outputs |
+|---|---|---|---|
+| 1 | req `1100`, req `1101` | -- | D0: req `1101`; D1: resp `1100` |
+| 2, 5 | req `1100`, req `1101` | resp `1000`, req `1110` | D0: resp `1000`, req `1101`; D1: resp `1100`, req `1110` |
+| 3a | req `1100` | req `1110` | D1: resp `1100`, req `1110` |
+| 3b | req `1100`, req `1101` | resp `1000` | D0: resp `1000`, req `1101`; D1: resp `1100` |
+
+Findings:
+
+- **Only packets that enter `1100` over D3 from `0100` are lost.** The
+  packets that enter over D2 from `1000` pass the same router in
+  `1100` (to D0, D1 and LOCAL) and were never lost, so the router of
+  `1100` is practically ruled out. Candidates are the edge
+  `0100 -> 1100` with its input stage, and the router of `0100`.
+- **A second active input at `1100` is needed but not enough.** Stage 1
+  (one input) was clean; 3a and 3b, each with part of the second
+  input's traffic, nearly so. Only the full combination of stage 2
+  reproduced the fault, and with all 14 targets it was even more
+  frequent. Which property of the combination matters is not known.
+- **Stage 4 is stage 2 rotated back** (rotation 0, mask `0x40D0`): the
+  same logical traffic, with node `0110` in the role of `1100` and the
+  victim edge `0010 -> 0110` on physical D2. In `0110` the victim
+  input is, as in `1100`, the last input stage of the token ring (SM 1).
+  0 of 444 balanced slots were faulty, against 9 and 23 in stages 5
+  and 2 (Fisher, one-sided, 0 against 9 of 444: p = 0.002). **The
+  fault is tied to the position, not to the traffic pattern**, and
+  the place of the stage in the token ring is ruled out as the cause.
+  The firmware image is the same on all transit nodes apart from
+  patched pin numbers, so a cause in the firmware is unlikely but not
+  excluded by these runs.
+- The rate varies between runs: 23 against 9 faulty slots for the same
+  configuration (stages 2 and 5).
+- The edge has been conspicuous before: in October, 10 of 11 faults of
+  the long run (10.5) were bit slips on `0100 -> 1100`.
+
+**Working hypothesis (not proven): a glitch on READY of this edge.**
+The firmware has no path in which a whole packet disappears: the input
+stage raises READY only when it holds the token and has seen SELECT
+(A.6), and the router of `0100` checks READY once and then sends 32
+bits without acknowledgement (A.8). A short spurious high on the READY
+line from `1100` to `0100` (GP17, physical pin 22 at both ends) during
+the time `0100` waits would make it send a packet nobody takes in: one
+clean loss, no stray words, as observed. The wait is long exactly when
+the other input of `1100` holds the token, which fits the need for a
+second active input. With SPI, READY is high whenever the receiver is
+idle (A.11), so a glitch on it would have no effect; that would explain
+why SPI stayed clean on the same wires (10.15). A missed or extra
+STROBE pulse would instead shift bits, the fault mode of October.
+
+**Next step:** check the four wires of `0100 -> 1100` (cable list in
+2: DATA GP28 -> GP14, STROBE GP27 -> GP15, SELECT GP20 -> GP16, READY
+GP17 <-> GP17): seating, contact resistance, routing next to other
+switching lines; if a scope is available, READY at `0100` GP17 with a
+trigger on short pulses while the stage-5 configuration runs. Then
+repeat stage 5 (30 min) as a before/after comparison; before, it gave
+9 to 23 faulty slots.
+
+**Unplanned resets at the start of an epoch.** Stage 1 had the same
+reset as the two in 10.13 ("node 0011 has not reported for 6 slots",
+22 s after the epoch start), this time with PIO, so it is not tied to
+`spi-irq`. In all three cases the long-run tool had first logged "board
+0001 has delivered nothing for 10 s" and "board 0010 ... for 5 s --
+reconnecting", 2-3 s before the reset. That points to USB
+re-enumeration after the cube reset rather than to the network
+(compare the ModemManager note in 8.6), but the cause is not known.
+Each case cost one extra reset and no measurement.
+
 ---
 
 ## 11. Open points
 
 - [ ] Find the cause of the rare PIO bit slip on `0000 -> 1000` (10.15),
-      with a targeted test of this edge under load.
+      with a targeted test of this edge under load. The rotation test
+      planned for it (2026-11-24) turned up the losses of 10.16 first
+      and was stopped after 9 minutes; the slip itself has not been
+      reproduced since.
+- [ ] Check the wiring of `0100 -> 1100` (10.16): the same traffic
+      loses whole packets there and not on `0010 -> 0110`. Check the
+      four wires, look at READY at `0100` (GP17) with a scope if
+      possible, then repeat stage 5 (`--rot 1 --targets 0x7100`, 30 min,
+      before: 9-23 faulty slots) as a before/after comparison.
+- [ ] Unplanned resets about 20 s after an epoch start: `0001`/`0010`
+      deliver nothing, then "node 0011 has not reported" (10.13, 10.16;
+      three times 2026-11-22..24, with `spi-irq` and with PIO). Probably
+      USB re-enumeration; costs one reset each, no data.
+- [ ] `tools/analyze_curve.py --plot` joins the `max` point (unpaced
+      source) to the paced levels with a line, which reads like one more
+      level. For the report a separate plot was used that shows `max`
+      as a marker (10.14); the tool should do the same.
+- [ ] Remove the worktree `measurements/plan-20261121/tree` (detached at
+      b47d2d1, used by the measurement plan of 10.13/10.14) with
+      `git worktree remove` once it is no longer needed.
 - [ ] Check the old source Pico (noted in `tools/boards.retired`) on a
       test bench, to tell board and cable apart as the cause.
 - [ ] Decouple the input stage (hand the token on after reception
@@ -2016,7 +2185,8 @@ p = 0.0003 for PIO against SPI), although the faults cluster in time.
       unified in `tools/firmware.py` (2026-10-22).
 - [ ] Narrow down rare bit slips on router edges in D3
       (`0100 -> 1100`, `0011 -> 1011`, ~1e-9, only in saturation), see
-      10.5.
+      10.5. 2026-11-24: on `0100 -> 1100` whole packets are lost as
+      well, tied to the edge and not to the traffic pattern (10.16).
 - [x] Long run with periodic reset: `tools/longrun.py` (8.6).
 - [x] Code, tools and documentation translated to English (2026-10-28);
       the German state is kept as the tag `german-final`, old logs stay
@@ -2302,3 +2472,871 @@ Two hardware instances per interface each, more through PIO.
 7. [ ] CPU implementation (12.4)
 8. [ ] UART, hardware SPI, I2C (12.5) -- last, because only they need
        new wiring
+
+---
+
+## Appendix A. PIO programs, instruction by instruction
+
+This appendix explains every PIO program of the project line by line.
+It is written for readers who know some programming but have never
+worked with PIO. Sections 3 and 4 describe *what* the links and nodes
+do; this appendix shows *how* the programs do it.
+
+Reading order: A.1 to A.4 are the basics, which the later sections
+build on. After that, each program can be read on its own. The
+programs of the PIO transport come first (A.5 to A.9), then those of
+the SPI transport (A.10 to A.12). A.13 follows one packet through the
+network.
+
+The addresses in the listings are the ones the assembler `pioasm`
+assigns (relative to the program's load address). The CPU reports
+these addresses as `pc_error`/`pc_end` (`net_diag()`, 4).
+
+### A.1 What PIO is
+
+The RP2040 has two **PIO blocks** (`pio0`, `pio1`). Each block holds
+**four state machines** (SM 0..3) and an **instruction memory of 32
+instructions**, which its four SMs share. A state machine is a very
+small processor that can do little more than move bits between pins
+and registers, but with exact timing: it executes **one instruction
+per clock cycle**. In this project all link SMs run at the full system
+clock (`LINK_CLKDIV` 1.0 at 125 MHz), i.e. **8 ns per instruction**;
+the SPI senders run at half the clock (`SPI_CLKDIV` 2.0, 16 ns).
+
+Every SM has:
+
+| Part | Width | Purpose here |
+|---|---|---|
+| `PC` | 5 bits | program counter: address of the next instruction |
+| `X`, `Y` | 32 bits each | scratch registers: bit counters and flags |
+| `ISR` (input shift register) | 32 bits | collects incoming bits one at a time |
+| `OSR` (output shift register) | 32 bits | holds the word whose bits go out one at a time |
+| TX FIFO | 4 words | queue from the CPU to the SM (`pull`) |
+| RX FIFO | 4 words | queue from the SM to the CPU (`push`) |
+| clock divider | -- | slows the SM down (here 1.0 or 2.0) |
+
+**Pins are not named in the program.** Almost all instructions refer
+to pins relative to a **pin group** that the CPU configures per SM
+before the start (`sm_config_set_*_pins()` in the C files):
+
+| Group | Used by | Meaning |
+|---|---|---|
+| IN base | `in pins`, `wait ... pin n` | `pin n` = GPIO (IN base + n) |
+| OUT base/count | `out pins`, `mov pins` | the pins the OSR bits go to |
+| SET base/count | `set pins` | up to 5 pins set to a constant |
+| side-set base | `side n` (A.2) | pins driven alongside any instruction |
+| JMP pin | `jmp pin` | one single pin that a jump can test |
+
+Only `wait ... gpio N` names an absolute GPIO number. This is the main
+trick of the project: **one program serves any number of links**,
+because two SMs with the same program but different pin bases talk on
+different wires. The four send SMs of the source, for example, all run
+`link_tx`, each with the pin block of its dimension (2, table "Wiring
+of a link").
+
+Two further properties matter for understanding the programs:
+
+- **Input synchronizer.** Every GPIO input passes two flip-flops before
+  a PIO sees it. A level change on a pin therefore becomes visible to
+  the SM about **2 cycles later** (16 ns at 125 MHz), on top of the
+  propagation over the wire.
+- **Every GPIO can be read by both PIO blocks**, but it is driven only
+  by the block (or peripheral) the CPU assigned it to
+  (`pio_gpio_init()`). The transit node uses this for its **internal
+  link**: PIO0 drives `INT_DATA`/`INT_STROBE`, PIO1 reads them, and
+  vice versa for `INT_READY` (3.4). These pins carry real levels and
+  must not be connected externally.
+
+Whether a pin is an output at all is also set by the CPU
+(`pio_sm_set_consecutive_pindirs()`). A side-set to a pin that is not
+an output has no effect -- the injector relies on that (A.7).
+
+### A.2 Reading a `.pio` file
+
+A short example from the input stage:
+
+```
+.program input_stage          ; name; pioasm generates input_stage_program
+.side_set 1 opt               ; one side-set pin, optional per instruction
+
+.wrap_target                  ; after the last instruction continue here
+token_wait:                   ; label = address that jumps can name
+    wait 1 irq 0 rel      side 0    ; instruction + side-set value
+    ...
+    set x, 31             side 1
+    nop                   side 2 [3]   ; (router) instruction, side-set, delay
+.wrap                         ; the "last instruction" for .wrap_target
+```
+
+| Element | Meaning |
+|---|---|
+| `; ...` | comment |
+| `.program name` | starts a program; the C header gets `name_program` and `name_program_get_default_config()` |
+| `label:` | names the address of the following instruction |
+| `public label:` | also exports the address to C as `name_offset_label`, e.g. `cube_router_offset_entry` |
+| `.define PUBLIC NAME value` | a constant, exported to C as `name_NAME` |
+| `.origin 0` | the program must be loaded at address 0 (needed when a jump target is computed, `out pc`) |
+| `.wrap_target` / `.wrap` | after the instruction before `.wrap`, the SM continues at `.wrap_target` **without** spending a cycle on a jump. Saves one instruction and one cycle per round |
+| `side n` | sets the side-set pins to `n` (binary) **at the start** of this instruction |
+| `[n]` | delay: after the instruction is done, the SM idles another `n` cycles |
+
+**Side-set in detail.** `side` is the part of PIO that is hardest to
+read at first: it lets *every* instruction also drive a few pins, for
+free, in the same cycle. The value is applied when the instruction
+**begins** and stays while the instruction stalls. So
+
+```
+wait 1 pin 1   side 1
+```
+
+means "drive the side-set pin high **and then** wait for pin 1". This
+is how the receivers hold READY high exactly as long as they are
+waiting for a bit. With `opt`, an instruction without `side` leaves
+the pins as they are; without `opt` (SPI programs) every instruction
+must name a value.
+
+Side-set and delay share 5 bits of the instruction word. With
+`.side_set 1 opt` 2 bits go to side-set (value plus the "present" flag)
+and 3 remain for the delay (`[0]`..`[7]`); with `.side_set 2 opt` only
+2 remain (`[0]`..`[3]`). That is why the router's strobe is exactly
+`[3]`, the longest delay its format allows.
+
+**Shift direction.** All programs here shift **right**
+(`sm_config_set_in_shift(..., true, ...)` / `..._out_shift(..., true,
+...)`):
+
+- `in pins, 1` shifts the ISR one place to the right and puts the new
+  bit **at the top (bit 31)**. After 32 `in`s the first bit received
+  is at bit 0, the last at bit 31 -- the word is in reading order.
+- `out pins, 1` takes **bit 0** of the OSR (and shifts the rest down).
+  The word goes out LSB first.
+
+Autopush (automatic `push` when the ISR is full) is off everywhere,
+autopull (automatic `pull` when the OSR is empty) is on only in
+`link_tx`.
+
+### A.3 The instructions used here
+
+PIO has nine instructions; all of them are used, some in several
+variants.
+
+| Instruction | What it does |
+|---|---|
+| `jmp label` | jump unconditionally |
+| `jmp x-- label` | jump if X is **not** zero, and decrement X in any case. `set x, 31` followed by such a loop runs the loop body **32 times** (31, 30, ..., 0) |
+| `jmp !x label` / `jmp !y label` | jump if X (Y) **is** zero |
+| `jmp pin label` | jump if the JMP pin is high |
+| `wait 1 pin n` / `wait 0 pin n` | stall until pin n of the IN group is 1 (0) |
+| `wait 1 gpio N` / `wait 0 gpio N` | the same for an absolute GPIO number N |
+| `wait 1 irq n rel` | stall until IRQ flag n is set, then **clear it** (A.6) |
+| `in pins, 1` | read 1 bit from the IN base pin into the ISR |
+| `out pins, 1` | write 1 bit from the OSR to the OUT pin |
+| `out x, 32` | move 32 bits from the OSR into X |
+| `out pc, 2` | move 2 bits from the OSR into the PC: a **computed jump** to address 0..3 |
+| `push block` | move the ISR into the RX FIFO (and clear it); stall while the FIFO is full |
+| `pull block` | move a word from the TX FIFO into the OSR; stall while the FIFO is empty |
+| `mov dst, src` | copy; `::src` copies **bit-reversed** (bit 0 <-> bit 31). Variants used: `mov y, osr`, `mov x, y`, `mov osr, isr`, `mov osr, ::isr`, `mov osr, null` (zeros), `mov pins, ::isr` (to the OUT pins), `mov x, status` (A.7) |
+| `irq set n rel` | set IRQ flag n (pioasm prints `irq nowait`) |
+| `set pins, v` / `set x, v` / `set y, v` | write a constant 0..31 to the SET pins or to X/Y |
+| `nop` | do nothing (assembled as `mov y, y`); used for its side-set and delay |
+
+A `mov` into the OSR also resets its shift counter: afterwards all 32
+bits count as "not yet shifted out".
+
+### A.4 Overview: which program runs where
+
+| Program | File | Node, PIO block, SMs | Instr. | Task |
+|---|---|---|---:|---|
+| `link_tx` | `common/link_tx.pio` | source, PIO0, SM 0..3 (one per dimension) | 8 | send a packet with a handshake per bit |
+| `input_stage` | `transit/input_stage.pio` | transit, PIO0, one SM per input | 24 | receive a packet from a predecessor, pass it to the router |
+| `injector` | `transit/injector.pio` | transit, PIO0, the remaining SMs | 7 | pass packets from the CPU to the router; otherwise only pass the token on |
+| `cube_router` | `transit/cube_router.pio` | transit, PIO1, SM 0 | 32 | read the token, forward the packet to an output or deliver it to the CPU |
+| `link_rx` | `common/link_rx.pio` | sink, PIO0, SM 0..3 (one per input) | 9 | receive a packet and hand it to the CPU |
+| `spi_source` | `common/spi_link.pio` | source, PIO0, SM 0..3 (`CUBE_NET=spi`) | 8 | SPI sender |
+| `spi_slave` | `common/spi_link.pio` | sink and transit inputs, PIO0 (`spi`) | 11 | SPI receiver |
+| `spi_master` | `transit/spi_master.pio` | transit, PIO1, SM 0 (`spi`) | 18 | ONE SPI sender for all outputs |
+
+In the transit node, PIO0 holds `input_stage` and `injector` together:
+24 + 7 = 31 of 32 instructions. The router fills PIO1 completely
+(32 of 32). Every saved instruction in this appendix has a reason.
+
+Which programs talk to each other (PIO transport):
+
+```
+source                transit node A                         transit node B / sink
+link_tx  ──link──►  input_stage ─┐                      ┌─►  input_stage (B)
+                    input_stage ─┼─internal link─► cube_router ─link─┤
+         CPU ─────► injector    ─┘   (3.4)                └─►  link_rx (sink)
+                                                   │
+                                                 LOCAL ──► CPU
+```
+
+| From -> to | Flow control | Section |
+|---|---|---|
+| `link_tx` -> `input_stage` | per bit: the sender waits for READY low before it drops STROBE (4-phase handshake) | 3.2, A.5 |
+| `input_stage`/`injector` -> `cube_router` (same node) | per bit, 4-phase, over `INT_DATA`/`INT_STROBE`/`INT_READY` | 3.4, A.6, A.8 |
+| `cube_router` -> `input_stage` or `link_rx` | per **packet**: wait once for READY, then 32 bits with a fixed 4-cycle strobe | 3.3, A.8 |
+
+The receivers (`input_stage`, `link_rx`) handle both kinds of sender
+with the same receive loop: they acknowledge every bit, the source
+waits for the acknowledgement, the router does not look at it.
+
+### A.5 `link_tx` -- sender of the source
+
+**Task:** send one packet of up to 32 bits over one link, bit by bit,
+each bit acknowledged by the receiver.
+
+**Pins** (set in `init_tx()`, `source/source_net_pio.c`; example
+dimension 3: GP14..17):
+
+| In the program | Pin | Signal |
+|---|---|---|
+| `out pins` | OUT base = `LINK_DATA(d)` | DATA |
+| side-set bit 0 | `LINK_STROBE(d)` | STROBE |
+| side-set bit 1 | `LINK_SELECT(d)` | SELECT |
+| `wait ... pin 0` | IN base = `LINK_READY(d)` | READY (from the receiver) |
+
+So the side-set values mean: `side 0` = SELECT and STROBE low,
+`side 2` = SELECT high, STROBE low, `side 3` = both high.
+
+**Configuration:** OUT shifts right, **autopull on**, threshold 32.
+The CPU writes **two words per packet** into the TX FIFO: first the
+bit count minus 1 (31), then the data word. A FIFO of four words thus
+holds two packets; `net_link_free()` therefore checks for at most two
+occupied places.
+
+**Listing:**
+
+```
+    .wrap_target
+ 0  tx_start:  pull block       side 0
+ 1             out x, 32        side 2
+ 2  tx_bit:    wait 1 pin 0     side 2
+ 3             out pins, 1      side 2
+ 4             nop              side 3
+ 5             wait 0 pin 0     side 3
+ 6             nop              side 2
+ 7             jmp x-- tx_bit   side 2
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `pull block side 0` | SELECT and STROBE low (no packet). Makes sure the first word of the next job, the bit count, is in the OSR; waits if the CPU has not written one yet | idle state between packets. With autopull the word may already have been loaded in the background; then `pull` does nothing |
+| 1 | `out x, 32 side 2` | X = bit count minus 1; **SELECT goes high**, the packet begins | `out` instead of `mov` empties the OSR, so that autopull fetches the data word, the second FIFO word, by itself. A `pull` would do nothing here, because the SM still counts the OSR as full |
+| 2 | `wait 1 pin 0 side 2` | wait until the receiver raises READY | READY high means "I am in my receive loop and take this bit". Before the first bit this is the receiver's promise (A.6); before every further bit it is "I have finished with the previous one" |
+| 3 | `out pins, 1 side 2` | the lowest bit of the OSR goes to DATA | DATA must be stable before STROBE rises |
+| 4 | `nop side 3` | STROBE high | "the bit on DATA is valid" |
+| 5 | `wait 0 pin 0 side 3` | hold STROBE high until the receiver drops READY | the receiver drops READY in the same cycle in which it reads the bit (A.6, `in pins, 1 side 0`); that is the acknowledgement |
+| 6 | `nop side 2` | STROBE low | completes the 4-phase handshake; the receiver waits for this edge before it raises READY again |
+| 7 | `jmp x-- tx_bit side 2` | next bit, 32 times | after the last bit, `.wrap` leads back to address 0, where `side 0` drops SELECT |
+
+**Why a held strobe and not a fixed pulse.** With a fixed pulse
+width, the strobe would end on a clock instead of on the
+acknowledgement. A receiver could then drop READY and raise it again
+before the sender had looked, and both would wait for an edge that
+had already passed. With "hold until acknowledged" each side waits
+for an edge of the other, and the speed adapts itself to the slower
+side.
+
+**Time per bit:** 6 instructions plus two round trips over the wire
+(READY up, READY down), each with the input synchronizer on both
+sides.
+
+### A.6 `input_stage` -- input of a transit node
+
+**Task:** take the token, receive one packet completely from the
+predecessor (32 bits into the ISR), then hand it bit by bit over the
+internal link to the router, then pass the token on.
+
+**The token ring** comes first, since without it the stage cannot be
+understood. A transit node has up to four senders that want to use
+the router: its input stages and the injector. Only **one** of them
+may talk on the internal link at a time. The PIO provides eight IRQ
+flags per block; the project uses them as a **baton that is handed
+round**:
+
+- `wait 1 irq 0 rel` in SM *n* waits for flag *n* and **clears it** as
+  soon as it is set (`rel` adds the SM number: SM 2 waits for flag 2).
+  Whoever has passed this instruction holds the token.
+- `irq set 1 rel` in SM *n* sets flag *(n + 1) mod 4*: the token goes
+  to the next SM.
+- At the start the CPU sets **exactly one** flag (flag 0,
+  `net_init()`/`net_rearm()`), so exactly one token circulates. That
+  is the exclusivity: two stages can never use the internal link at
+  the same time.
+
+The SMs are ordered: SM 0 .. `input_count - 1` are the input stages
+(input dimensions in ascending order), SM `input_count` is the
+injector, the remaining SMs are unfed injectors that only pass the
+token on (A.7). Without any traffic the token goes round in a few
+cycles.
+
+**Pins** (`init_input_stage()`, `transit/node_net_pio.c`; example
+input dimension 3):
+
+| In the program | Pin | Signal |
+|---|---|---|
+| `in pins` (pin 0) | IN base = `LINK_DATA(d)` (GP14) | DATA from the predecessor |
+| `wait ... pin 1` | `LINK_STROBE(d)` (GP15) | STROBE from the predecessor |
+| `jmp pin` | `LINK_SELECT(d)` (GP16) | SELECT from the predecessor |
+| side-set | `LINK_READY(d)` (GP17) | READY to the predecessor |
+| `out pins` | OUT base = `INT_DATA` (GP21) | internal data, shared by all stages |
+| `set pins` | SET base = `INT_STROBE` (GP22) | internal strobe, shared |
+| `wait ... gpio 26` | `INT_READY` (GP26) | internal READY, driven by the router |
+
+The internal pins are shared by all stages of the node, but only the
+token holder drives them, as just described.
+
+**Configuration:** IN and OUT shift right, no autopush, no autopull.
+
+**Listing:**
+
+```
+    .wrap_target
+ 0  token_wait:      wait 1 irq 0 rel     side 0
+ 1                   jmp pin have_packet  side 0
+ 2                   irq set 1 rel        side 0
+ 3                   jmp token_wait       side 0
+ 4  have_packet:     set x, 31            side 1
+ 5  rx_bit:          wait 1 pin 1         side 1
+ 6                   in pins, 1           side 0
+ 7                   wait 0 pin 1         side 0
+ 8                   jmp x-- rx_bit       side 0
+ 9                   mov osr, isr         side 0
+10  relay_prologue:  set y, 1             side 0
+11                   set x, 31            side 0
+12  relay_bit:       wait 1 gpio 26       side 0
+13                   out pins, 1          side 0
+14                   set pins, 1          side 0
+15                   wait 0 gpio 26       side 0
+16                   set pins, 0          side 0
+17                   jmp x-- relay_bit    side 0
+18                   jmp !y relay_done    side 0
+19                   set y, 0             side 0
+20                   mov osr, null        side 0
+21                   set x, 1             side 0
+22                   jmp relay_bit        side 0
+23  relay_done:      irq set 1 rel        side 0
+    .wrap
+```
+
+**Part 1: token and decision (0-3).**
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `wait 1 irq 0 rel side 0` | READY low; wait for the token | READY stays low as long as the stage is not able to receive. A predecessor waiting for READY correctly keeps waiting |
+| 1 | `jmp pin have_packet side 0` | SELECT high? Then go to receiving | SELECT high means "the predecessor has a packet for **me**". READY stays low here, because nothing has been decided yet |
+| 2 | `irq set 1 rel side 0` | nothing to do: pass the token on at once | a quiet input must not keep the token, otherwise the others starve |
+| 3 | `jmp token_wait side 0` | back to the wait | |
+
+**Part 2: receive (4-9).**
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 4 | `set x, 31 side 1` | X = 31 (32 bits); **READY goes high** | from here on the stage is committed. Only now may the predecessor send. That is the "promise" from 3.3 |
+| 5 | `wait 1 pin 1 side 1` | READY high; wait for STROBE high | READY high = "ready for the next bit" |
+| 6 | `in pins, 1 side 0` | read DATA into the ISR; **READY low** at the same time | READY low is the acknowledgement for the source (A.5). The router ignores it (A.8) |
+| 7 | `wait 0 pin 1 side 0` | wait for STROBE low | so that one long strobe is not counted twice |
+| 8 | `jmp x-- rx_bit side 0` | next bit, 32 times | |
+| 9 | `mov osr, isr side 0` | copy the packet from the ISR into the OSR | the relay shifts out of the OSR. Both shift right, so the first bit received is the first to go out again: the order is preserved |
+
+The receive loop (5-8) never blocks on anything other than the
+predecessor's strobe. That is why the router upstream can send its 32
+bits without per-bit flow control: once the stage has raised READY at
+address 4, it is guaranteed to take every bit.
+
+**Part 3: relay over the internal link (10-23).** This part is shared
+with the injector (A.7), which jumps into it at `relay_prologue`
+(address 10).
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 10 | `set y, 1 side 0` | Y = 1: "first pass" | the relay runs through the same loop twice, Y tells the passes apart |
+| 11 | `set x, 31 side 0` | X = 31: 32 bits | |
+| 12 | `wait 1 gpio 26 side 0` | wait for `INT_READY` high | the router is ready for the next bit |
+| 13 | `out pins, 1 side 0` | lowest OSR bit to `INT_DATA` | data before strobe |
+| 14 | `set pins, 1 side 0` | `INT_STROBE` high | "bit valid" |
+| 15 | `wait 0 gpio 26 side 0` | wait for `INT_READY` low | the router has taken the bit |
+| 16 | `set pins, 0 side 0` | `INT_STROBE` low | handshake complete (4-phase, as in A.5) |
+| 17 | `jmp x-- relay_bit side 0` | next bit, 32 times | |
+| 18 | `jmp !y relay_done side 0` | Y = 0? Then the second pass is over | |
+| 19 | `set y, 0 side 0` | mark: second pass | |
+| 20 | `mov osr, null side 0` | OSR = 0 | the second pass sends zeros |
+| 21 | `set x, 1 side 0` | X = 1: 2 bits | |
+| 22 | `jmp relay_bit side 0` | send the 2 zero bits | the router reads 2 token bits + 32 bits = 34 (`RELAY_BITS`). It consumes the token and forwards the remaining 30 bits plus these 2 zeros: every hop appends two zeros at the back (5.1) |
+| 23 | `irq set 1 rel side 0` | pass the token on; `.wrap` back to 0 | the internal link is free for the next stage |
+
+**Why "token first, then check".** An earlier version first received
+a packet and only then fetched the token. A stage without traffic then
+waited at SELECT for ever and never accepted the token; the other
+inputs starved. And an even earlier version raised READY while it was
+still waiting for the token: the predecessor then sent into the void,
+and the framing was broken for good. Both are described in the
+comments of `input_stage.pio`; the order of addresses 0, 1 and 4 is
+the fix.
+
+**Cost:** while one stage receives and relays, it holds the token, so
+the node never receives on two inputs at the same time. That is the
+reason why a transit node is limited to around 75 000 packets/s
+(`link_config.h`).
+
+### A.7 `injector` -- the CPU's way into the network
+
+**Task:** for the router, the injector is just another input stage.
+It takes part in the token ring and sends its packet over the same
+internal link; only the packet comes from the CPU (TX FIFO) instead of
+a predecessor.
+
+**Configuration** (`load_injector()`, `init_injector()`):
+
+- OUT = `INT_DATA`, SET = `INT_STROBE`, OUT shifts right -- the same
+  as the input stage, because it uses the stage's relay code.
+- `mov x, status` is configured as "TX FIFO holds fewer than 1 word"
+  (`STATUS_TX_LESSTHAN`, 1): X becomes all ones if the FIFO is empty,
+  0 otherwise.
+- The **wrap** of this SM is set to the end of the input stage's relay
+  (address 23 of `input_stage`) and back to the start of the
+  injector. So after the shared relay it lands in its own code again.
+- Side-set: the shared relay code contains side-set bits, so the
+  injector must use the same side-set format (1 pin, `opt`), otherwise
+  it would read these bits as delay. Its side-set pin is GP25 (onboard
+  LED), whose direction is never set to output: the writes go
+  nowhere.
+
+**Listing:**
+
+```
+    .wrap_target
+ 0  token_wait:   wait 1 irq 0 rel
+ 1                mov x, status
+ 2                jmp !x have_packet
+ 3                irq set 1 rel
+ 4                jmp token_wait
+ 5  have_packet:  pull block
+ 6                jmp 0            ; patched: input_stage relay_prologue
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `wait 1 irq 0 rel` | wait for the token | as in the input stage |
+| 1 | `mov x, status` | X = all ones if the TX FIFO is empty, else 0 | a check, not a wait: whoever holds the token must not block on anything outside the ring |
+| 2 | `jmp !x have_packet` | X = 0, i.e. a packet is waiting: go and send it | |
+| 3 | `irq set 1 rel` | nothing to do: pass the token on | |
+| 4 | `jmp token_wait` | | |
+| 5 | `pull block` | packet from the FIFO into the OSR | does not block, the FIFO is known to be non-empty |
+| 6 | `jmp 0` | placeholder; the CPU overwrites it after loading with a jump to `relay_prologue` of the input stage | the relay (14 instructions) would not fit a second time into PIO0. The patch happens in instruction memory after loading, because `pio_add_program()` would otherwise shift the absolute target by the load address |
+
+The CPU writes the packet with `net_inject()` into the TX FIFO of SM
+`input_count`, after checking `net_inject_full()`. The word already
+carries the token for its own router in its first two bits (5.1). The
+free ring places get the same program, but are never fed: then
+addresses 0-4 make them plain token passers.
+
+### A.8 `cube_router` -- the router of a transit node
+
+**Task:** receive the next packet over the internal link (whoever holds
+the token sends it), read its 2-bit token, and either forward the
+packet to one of up to three outputs or deliver it to the CPU.
+
+**Pins** (`init_router()`):
+
+| In the program | Pin | Signal |
+|---|---|---|
+| `in pins` (pin 0) | IN base = `INT_DATA` (GP21) | internal data |
+| `wait ... pin 1` | `INT_STROBE` (GP22) | internal strobe |
+| side-set bit 0 | `INT_READY` (GP26) | internal READY |
+| side-set bit 1 | `OUT_STROBE` (GP27) | strobe of **all** outputs |
+| `out pins` / `mov pins` | OUT base = `OUT_DATA` (GP28) | data of **all** outputs |
+| `set pins` | SET base = GP18, 3 pins | SELECT of output 0, 1, 2 |
+| `wait 1 gpio N` (patched) | `LINK_READY(output_dim[i])` | READY of output i |
+
+Side-set values: `side 0` = `INT_READY` low, `OUT_STROBE` low; `side
+1` = `INT_READY` high; `side 2` = `OUT_STROBE` high. DATA and STROBE
+reach all successors at once; only SELECT is per output.
+
+**Configuration:** IN and OUT shift right, no autopush/autopull. The
+program sits at address 0 (`.origin 0`), because `out pc, 2` jumps to
+an absolute address 0..3.
+
+**Listing:**
+
+```
+ 0  jump_table:     jmp entry        ; patched: target of token 0
+ 1                  jmp entry        ; patched: target of token 1
+ 2                  jmp entry        ; patched: target of token 2
+ 3                  jmp entry        ; patched: target of token 3
+    .wrap_target
+ 4  entry:          set y, 0             side 0
+ 5                  set x, 1             side 0
+ 6  read_token:     wait 1 pin 1         side 1
+ 7                  in pins, 1           side 0
+ 8                  wait 0 pin 1         side 0
+ 9                  jmp x-- read_token   side 0
+10                  mov osr, ::isr       side 0
+11                  out pc, 2            side 0
+12  forward_a:      set pins, 1          side 0
+13                  wait 1 gpio 0        side 0   ; patched: READY of output 0
+14                  jmp forward_start    side 0
+15  forward_b:      set pins, 2          side 0
+16                  wait 1 gpio 0        side 0   ; patched: READY of output 1
+17                  jmp forward_start    side 0
+18  forward_c:      set pins, 4          side 0
+19                  wait 1 gpio 0        side 0   ; patched: READY of output 2
+20                  jmp forward_start    side 0
+21  local_deliver:  set y, 1             side 0
+22  forward_start:  set x, 31            side 0
+23  forward_loop:   wait 1 pin 1         side 1
+24                  in pins, 1           side 0
+25                  wait 0 pin 1         side 0
+26                  mov pins, ::isr      side 0
+27                  nop                  side 2 [3]
+28                  jmp x-- forward_loop side 0
+29                  set pins, 0          side 0
+30                  jmp !y entry         side 0
+31                  push block           side 0
+    .wrap
+```
+
+**What the CPU patches before loading (`load_router()`).** These are
+the only differences between the 14 transit nodes; one firmware image
+serves all of them.
+
+- **Jump table (0-3).** An unconditional `jmp` is encoded as just its
+  target address, so the CPU writes the address directly. Token *t*
+  smaller than the number of outputs points to `forward_a`/`_b`/`_c`
+  (output *t*); all other tokens point to `local_deliver`. That
+  includes invalid tokens: local delivery still consumes the remaining
+  32 bits, so the framing survives and the broken packet shows up at
+  the CPU instead of disappearing (`load_router()`, comment
+  "Invalid tokens must still consume the payload").
+- **READY pins (13, 16, 19).** The lower 5 bits of a `wait ... gpio`
+  instruction are the GPIO number; the CPU puts in
+  `LINK_READY(output_dim[i])`.
+
+Example node `0011`: outputs D2 and D3, so `[0]` = `forward_a` (D2,
+SELECT on GP18, READY on GP13), `[1]` = `forward_b` (D3, SELECT on
+GP19, READY on GP17), `[2]` and `[3]` = `local_deliver`. This matches
+the cable list (2): `0011 -> 0111` uses GP18 -> GP12 and GP13.
+
+**Part 1: read the token (4-11).**
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 4 | `set y, 0 side 0` | Y = 0: "forward" | `local_deliver` sets Y = 1 |
+| 5 | `set x, 1 side 0` | X = 1: 2 bits | |
+| 6 | `wait 1 pin 1 side 1` | `INT_READY` high; wait for `INT_STROBE` high | the router asks the token holder for the next bit |
+| 7 | `in pins, 1 side 0` | read `INT_DATA`; `INT_READY` low | acknowledgement to the stage (A.6, address 15) |
+| 8 | `wait 0 pin 1 side 0` | wait for `INT_STROBE` low | 4-phase handshake |
+| 9 | `jmp x-- read_token side 0` | second token bit | |
+| 10 | `mov osr, ::isr side 0` | OSR = ISR bit-reversed | the two bits came in at bit 30 (first) and bit 31 (second). Reversed they are at bit 1 (first) and bit 0 (second): the token, first bit as the higher one (MSB first, 5.1) |
+| 11 | `out pc, 2 side 0` | PC = the two lowest OSR bits | jumps into the jump table at 0..3, and from there to the target path |
+
+Example: token 2 (binary `10`) arrives as first bit 1, second bit 0;
+`out pc, 2` jumps to address 2.
+
+**Part 2: choose the target (12-21).**
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 12 / 15 / 18 | `set pins, 1` / `2` / `4` | SELECT of output 0 / 1 / 2 high, the others low | **SELECT first, then READY**: the receiver raises READY only after it has seen SELECT (A.6); the other order would deadlock. `set` holds its value, once per packet is enough |
+| 13 / 16 / 19 | `wait 1 gpio N` | wait for READY of this output | the **only** flow control towards the successor: once per packet |
+| 14 / 17 / 20 | `jmp forward_start` | | |
+| 21 | `set y, 1 side 0` | Y = 1: "deliver locally"; no SELECT | the packet does not leave the node |
+
+**Part 3: forward 32 bits (22-31).**
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 22 | `set x, 31 side 0` | X = 31: 32 bits | 30 bits of the packet after the token plus the 2 zeros the stage appended |
+| 23 | `wait 1 pin 1 side 1` | `INT_READY` high; wait for the next internal bit | |
+| 24 | `in pins, 1 side 0` | read the bit into the ISR (bit 31); `INT_READY` low | |
+| 25 | `wait 0 pin 1 side 0` | wait for `INT_STROBE` low | |
+| 26 | `mov pins, ::isr side 0` | `OUT_DATA` = bit 0 of the reversed ISR, i.e. the bit just read | data one cycle before the strobe |
+| 27 | `nop side 2 [3]` | `OUT_STROBE` high for **4 cycles** (32 ns) | a fixed pulse, without per-bit acknowledgement (3.3). The longest delay the side-set format allows (A.2) |
+| 28 | `jmp x-- forward_loop side 0` | `OUT_STROBE` low; next bit | |
+| 29 | `set pins, 0 side 0` | all SELECT lines low | end of the packet for the successor |
+| 30 | `jmp !y entry side 0` | forwarded (Y = 0): done, next packet | |
+| 31 | `push block side 0` | local (Y = 1): ISR into the RX FIFO for the CPU; stalls if the FIFO is full | after 32 `in`s the ISR holds exactly the 32 bits after the token, first bit at bit 0 (the token bits have been shifted out at the bottom). A full FIFO stalls the router and thus the whole node: that is the backpressure of local delivery. `.wrap` leads to `entry` |
+
+**Why no flow control per bit on the output.** A shared bit loop for
+up to three outputs (23-28) only fits into 32 instructions if it does
+not have to look at three different READY lines. That is possible
+because the receiver, once committed, takes every bit (A.6). It rests
+on the assumption that the receiver catches every 4-cycle pulse (9).
+
+**Timing of a forwarded bit:** DATA changes one cycle before STROBE
+rises and then stays until the next bit. The receiver reads DATA one
+cycle after it has seen STROBE high. So DATA has had about two cycles
+(16 ns) to settle, minus any difference between the wire delays of
+DATA and STROBE. The low phase lasts until the router has fetched the
+next bit over the internal link (23-26, at least 5 cycles).
+
+Two consequences of this structure appear in the results:
+
+- During local delivery the router still drives `OUT_DATA` and
+  `OUT_STROBE` (address 27), but with all SELECT lines low; no
+  successor listens. During forwarding, all successors see the strobes,
+  but only the selected one takes them in.
+- The successor's READY is checked **once**. If READY were high
+  wrongly at that moment (a stale level or a glitch), the router would
+  send a packet nobody receives. The order in A.6 (READY only after
+  token and SELECT) rules out a stale level; a short glitch on the line
+  would not be caught.
+
+### A.9 `link_rx` -- input of the sink
+
+**Task:** receive one packet per input and put it into the FIFO for
+the CPU. The sink has four independent SMs (one per input) and no
+arbitration; the CPU reads the four RX FIFOs in turn.
+
+**Pins** (`init_rx()`, `sink/sink_net_pio.c`):
+
+| In the program | Pin | Signal |
+|---|---|---|
+| `in pins` (pin 0) | IN base = `LINK_DATA(d)` | DATA |
+| `wait ... pin 1` | `LINK_STROBE(d)` | STROBE |
+| `wait ... pin 2` | `LINK_SELECT(d)` | SELECT |
+| side-set | `LINK_READY(d)` | READY |
+
+**Configuration:** IN shifts right, no autopush. After starting the
+SM, the CPU writes the bit count minus 1 (31) once into its TX FIFO
+(also after every rearm).
+
+**Listing:**
+
+```
+ 0              pull block        side 0
+ 1              mov y, osr        side 0
+    .wrap_target
+ 2  rx_start:   wait 1 pin 2      side 0
+ 3              mov x, y          side 1
+ 4  rx_bit:     wait 1 pin 1      side 1
+ 5              in pins, 1        side 0
+ 6              wait 0 pin 1      side 0
+ 7              jmp x-- rx_bit    side 0
+ 8              push block        side 0
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `pull block side 0` | once: bit count from the CPU into the OSR | the program does not hard-code the packet length |
+| 1 | `mov y, osr side 0` | keep it in Y | Y is not used otherwise, so the value lasts for all packets. Addresses 0-1 lie before `.wrap_target` and only run at the start |
+| 2 | `wait 1 pin 2 side 0` | READY low; wait for SELECT high | SELECT means this receiver |
+| 3 | `mov x, y side 1` | X = bit count minus 1; **READY high** | committed: from here on every bit is taken |
+| 4 | `wait 1 pin 1 side 1` | READY high; wait for STROBE high | |
+| 5 | `in pins, 1 side 0` | read DATA; READY low | acknowledgement (ignored by the router) |
+| 6 | `wait 0 pin 1 side 0` | wait for STROBE low | |
+| 7 | `jmp x-- rx_bit side 0` | next bit | |
+| 8 | `push block side 0` | packet into the RX FIFO; stalls while it is full | READY stays low while stalled: no sender can start. That is the sink's backpressure |
+
+The sink needs no token, because nothing is forwarded, so it waits for
+SELECT with `wait` and not with `jmp pin` as the input stage does. If
+SELECT is still high from the packet just finished when the SM returns
+to address 2, it commits a little early; that is harmless, because it
+then waits for a strobe that only comes with the next packet (comment
+in `link_rx.pio`, "Why edge detection can be dropped").
+
+### A.10 `spi_source` -- SPI sender of the source (`CUBE_NET=spi`)
+
+The SPI transport (4, "SPI transport") uses the same wires:
+DATA = MOSI, STROBE = SCK, SELECT = CS (**active high**), READY = "free
+and room for a packet". Unlike the PIO transport there is no
+acknowledgement per bit at all: the sender clocks at a fixed rate.
+
+**Pins** (`spi_source_init()`, `common/spi_link.h`): OUT = DATA, SET =
+SELECT, side-set = STROBE (SCK), IN base = READY. OUT shifts right,
+**no** autopull; one FIFO word per packet. Clock divider `SPI_CLKDIV`
+(2.0): one SM cycle = 16 ns.
+
+**Listing** (`.side_set 1` without `opt`: every instruction drives SCK):
+
+```
+    .wrap_target
+ 0         pull block       side 0
+ 1         wait 1 pin 0     side 0
+ 2         set pins, 1      side 0
+ 3         set x, 31        side 0
+ 4  bit:   nop              side 0 [1]
+ 5         out pins, 1      side 0 [1]
+ 6         jmp x-- bit      side 1 [3]
+ 7         set pins, 0      side 0
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `pull block side 0` | SCK low; next packet from the CPU | |
+| 1 | `wait 1 pin 0 side 0` | wait for READY high | the receiver is free and has room (A.11) |
+| 2 | `set pins, 1 side 0` | CS high | the packet begins |
+| 3 | `set x, 31 side 0` | 32 bits | |
+| 4 | `nop side 0 [1]` | SCK low, 2 cycles; DATA still holds the old bit | |
+| 5 | `out pins, 1 side 0 [1]` | next bit to DATA, 2 more cycles of SCK low | DATA changes in the **middle** of the low phase, not on an SCK edge, so that crosstalk from DATA does not land on an SCK transition (4, "Glitch immunity") |
+| 6 | `jmp x-- bit side 1 [3]` | SCK high for 4 cycles; next bit | the receiver samples on the rising edge |
+| 7 | `set pins, 0 side 0` | CS low, SCK low | end of packet |
+
+One bit = 8 cycles = 128 ns, i.e. SCK = 7.8 MHz; 32 bits take about
+4.1 us.
+
+### A.11 `spi_slave` -- SPI receiver (sink and transit inputs)
+
+**Pins** (`spi_slave_init()`): IN base = DATA (MOSI), pin 1 = SCK, pin
+2 = CS; JMP pin = CS; side-set = READY. IN shifts right, no autopush.
+The receiver runs at the full clock (8 ns), twice as fast as the
+sender, so that it sees every SCK edge.
+
+**Listing:**
+
+```
+    .wrap_target
+ 0  entry:  wait 0 pin 2      side 0
+ 1  idle:   wait 1 pin 2      side 1
+ 2          nop               side 1 [3]
+ 3          jmp pin start     side 1
+ 4          jmp idle          side 1
+ 5  start:  set x, 31         side 0
+ 6  bit:    wait 1 pin 1      side 0
+ 7          in pins, 1        side 0 [2]
+ 8          wait 0 pin 1      side 0 [2]
+ 9          jmp x-- bit       side 0
+10          push block        side 0
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0 | `wait 0 pin 2 side 0` | READY low; wait until CS is low | after a packet the sender must first release CS. So it can never see a stale READY from the packet before |
+| 1 | `wait 1 pin 2 side 1` | **READY high** ("free"); wait for CS high | unlike the PIO transport, READY is high while idle |
+| 2 | `nop side 1 [3]` | wait 4 cycles | |
+| 3 | `jmp pin start side 1` | CS still high 5 cycles after its edge: a real select | a short glitch on CS does not start a packet |
+| 4 | `jmp idle side 1` | it was a glitch: back to waiting | |
+| 5 | `set x, 31 side 0` | READY low for the whole packet; 32 bits | |
+| 6 | `wait 1 pin 1 side 0` | wait for the rising SCK edge | |
+| 7 | `in pins, 1 side 0 [2]` | read DATA; then ignore SCK for 2 more cycles | ringing right after the edge is not counted as another edge |
+| 8 | `wait 0 pin 1 side 0 [2]` | wait for SCK low, again 2 cycles of rest | |
+| 9 | `jmp x-- bit side 0` | next bit | |
+| 10 | `push block side 0` | packet into the RX FIFO; stalls while full | READY stays low while stalled: backpressure. `.wrap` leads to address 0 |
+
+Timing budget at `SPI_CLKDIV` 2: an SCK half period is 8 receiver
+cycles. From one rising edge to the `wait` for the next, the loop
+needs 13 cycles; the next edge comes 16 cycles later, which leaves 3
+cycles of margin (4, "Glitch immunity").
+
+In the transit node there is no token ring and no PIO router: the CPU
+reads the receivers' FIFOs (`transit/node_net_spi.c`), reads the token
+and either keeps the word (LOCAL) or hands it with the output index to
+`spi_master` (A.12).
+
+### A.12 `spi_master` -- SPI sender of a transit node
+
+**Task:** ONE SM for all outputs of the node, as on a real SPI bus:
+MOSI and SCK shared, one CS per output, the same wiring as the PIO
+router (`OUT_DATA`, `OUT_STROBE`, SELECT_i).
+
+**Pins** (`init_master()`): OUT = `OUT_DATA` (GP28), SET = GP18..20
+(CS of output 0..2), side-set = `OUT_STROBE` (GP27, SCK). OUT shifts
+right, no autopull. Loaded at address 0 (`.origin 0`), because `out
+pc, 2` jumps to an absolute address. The three `wait 1 gpio 0` are
+patched with the READY pins of the outputs, as in the router.
+
+**What the CPU writes:** the packet word with the **output index**
+(0..2) in place of the token in bits 0-1.
+
+**Listing:**
+
+```
+ 0  jump_table:  jmp out_a        side 0
+ 1               jmp out_b        side 0
+ 2               jmp out_c        side 0
+    .wrap_target
+ 3  entry:       pull block       side 0
+ 4               out pc, 2        side 0
+ 5  out_a:       wait 1 gpio 0    side 0   ; patched: READY of output 0
+ 6               set pins, 1      side 0
+ 7               jmp send         side 0
+ 8  out_b:       wait 1 gpio 0    side 0   ; patched: READY of output 1
+ 9               set pins, 2      side 0
+10               jmp send         side 0
+11  out_c:       wait 1 gpio 0    side 0   ; patched: READY of output 2
+12               set pins, 4      side 0
+13  send:        set x, 31        side 0
+14  bit:         nop              side 0 [1]
+15               out pins, 1      side 0 [1]
+16               jmp x-- bit      side 1 [3]
+17               set pins, 0      side 0
+    .wrap
+```
+
+| Addr | Instruction | What happens | Why |
+|---:|---|---|---|
+| 0-2 | `jmp out_a` .. `out_c` | jump table for output index 0..2 | index 3 never comes (the CPU delivers LOCAL itself); it would land on `pull` at address 3 and drop the word |
+| 3 | `pull block side 0` | next word from the CPU | |
+| 4 | `out pc, 2 side 0` | jump to the output index (bits 0-1) | what remains in the OSR are the 30 bits after the token; zeros come in from the top |
+| 5 / 8 / 11 | `wait 1 gpio N` | wait for READY of this output | **READY first, then CS**: the SPI receiver raises READY while idle (A.11), the reverse of the PIO router (A.8) |
+| 6 / 9 / 12 | `set pins, 1` / `2` / `4` | CS of this output high | |
+| 7 / 10 | `jmp send` | | `out_c` falls through to `send` |
+| 13-16 | bit loop | as in `spi_source` (A.10) | 32 bits = 30 data bits plus the 2 zeros shifted in at the top: the two padding bits every hop appends |
+| 17 | `set pins, 0 side 0` | CS low, SCK low | `.wrap` leads to address 3 |
+
+### A.13 What the CPU does around the programs
+
+The programs only work together with a few steps on the CPU
+(`net_init()` and `net_rearm()` in the `*_net_pio.c` files):
+
+1. **Load and patch.** `pio_add_program()` copies a program into
+   instruction memory. The router is copied into an array first and
+   patched there (jump table, READY pins, A.8), the injector is
+   patched in instruction memory after loading (A.7).
+2. **Configure pins and shift registers** per SM
+   (`sm_config_set_*`), set pin directions, set the output lines low.
+   Input lines get pull-downs: an unconnected line reads as 0, which
+   for SELECT means "no request" and for READY "not ready".
+3. **Token.** In the transit node, exactly one IRQ flag (0) is set
+   *before* the SMs of PIO0 are started.
+4. **Start** the SMs (`pio_sm_set_enabled()`).
+5. **Rearm** at the start of every slot (4, "Rearm"): stop all SMs,
+   clear the FIFOs, restart, lines to idle, jump to the entry
+   addresses, clear **all eight** IRQ flags, set one token again,
+   start. In the sink the bit count goes into the FIFO again (A.9).
+
+On the packet path the CPU only touches the FIFOs: `net_send()`
+(source, `link_tx`), `net_inject()` / `net_receive()` (transit,
+injector and router) and `net_receive(dim)` (sink, `link_rx`).
+
+### A.14 One packet, step by step
+
+A request from the source to node `0011` with e-cube routing goes
+`0000 -> 0001 -> 0011`. Under the PIO transport:
+
+1. **Source.** The CPU computes the route and consumes the first token
+   itself: it chooses the send SM for D0 and writes 31 and the packet
+   word without its first token (`word >> 2`, `net_send()`) into that
+   SM's TX FIFO. The first two bits on the wire are thus the token for
+   `0001`, the next two the token for `0011` (5.1).
+2. **`link_tx`, SM 0 of the source.** `out x, 32` raises SELECT on GP4.
+   At `0001`, the input stage for D0 sees SELECT once it holds the
+   token (`jmp pin`), raises READY (address 4), and both sides go
+   through 32 handshakes (A.5, A.6). After the last bit the source
+   drops SELECT.
+3. **`input_stage` at `0001`.** The packet is in the ISR, then in the
+   OSR. The stage sends 32 + 2 bits over the internal link (A.6, part
+   3) and passes the token on.
+4. **`cube_router` at `0001`.** It reads the token: D1 is the first of
+   the outputs D1, D2, D3 of `0001`, so token 0. `out pc, 2` jumps to
+   address 0 and from there to `forward_a`: SELECT_0 (GP18) high, wait
+   for READY on GP9 (D1). Once the input stage of `0011` for D1 holds
+   its token and has raised READY, the router streams the remaining 32
+   bits with 4-cycle strobes (A.8).
+5. **`input_stage` at `0011`.** It receives the 32 bits, now starting
+   with the token for `0011`, and relays them to its own router.
+6. **`cube_router` at `0011`.** Outputs D2, D3, so LOCAL is token 2:
+   `local_deliver`, no SELECT, 32 bits into the ISR, `push block`. The
+   CPU of `0011` fetches the word with `net_receive()`, already in
+   reading order.
+
+The response takes the reverse route through the injector: the CPU of
+`0011` writes it with `net_inject()`, the injector waits for the token
+and sends it over the internal link to the router of `0011`, which
+forwards it towards the sink, where `link_rx` receives it (A.9).
