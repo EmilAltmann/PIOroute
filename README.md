@@ -10,6 +10,15 @@ only creates and consumes packets.
 32 directed edges, 4 wires per edge, source routing with 2-bit tokens
 ```
 
+For comparison the same cube also runs with an SPI transport, selected
+at build time with `CUBE_NET` (default `pio`). With `spi` the links
+carry SPI frames, still driven by PIO state machines, but the transit
+nodes no longer route in PIO: the CPU receives every packet and passes
+it on itself, polling its receive FIFOs (`spi`) or driven by interrupts
+(`spi-irq`). Wiring, packet format, test modes and analysis stay the
+same, so the variants can be compared directly (DOCUMENTATION.md,
+section 4).
+
 Measurements use three test modes that synchronise all boards through
 a common clock (RUN line, slots of 2 s, no control channel):
 
@@ -27,9 +36,13 @@ and a packet error rate of 2e-9. Details in
 ## Requirements
 
 - 16 Raspberry Pi Pico, wired as in DOCUMENTATION.md, section 2
-- Pico SDK 2.3.0 with toolchain, e.g. via the Pico extension for
-  VS Code (`~/.pico-sdk`)
-- Linux with `udisksctl`; Python 3 (standard library only)
+- Pico SDK 2.3.0 with the ARM toolchain, CMake and Ninja, most easily
+  via the Pico extension for VS Code (`~/.pico-sdk`), which the tools
+  find by themselves. Without it: set `PICO_SDK_PATH` and put `cmake`,
+  `ninja` and `arm-none-eabi-gcc` in `PATH`. picotool is optional (only
+  a fallback); `PICOTOOL` points to it if it is not found.
+- Linux with `udisksctl`; Python 3 (standard library only, except
+  `tools/analyze_curve.py --plot`, which needs matplotlib)
 - `tools/flash_nuke.uf2` only for resetting to factory state, from
   [pico-examples](https://github.com/raspberrypi/pico-examples/tree/master/flash/nuke)
 
@@ -62,9 +75,14 @@ All measurements end up under `measurements/`.
 | `source/`, `transit/`, `sink/` | the three firmwares |
 | `tools/` | building and flashing (`firmware.py`), recording, analysis, long-run test |
 | `DOCUMENTATION.md` | setup, protocol, assumptions, limitations, results, planning |
+| `CMakeLists.txt`, `Doxyfile` | build and CMake options, firmware API docs (`doxygen`) |
 
 ## Conventions
 
 The Python tools have Google-style docstrings, the firmware has Doxygen
 comments (details in DOCUMENTATION.md, section 1).
 `python3 tools/check_docs.py` checks this; run it before every commit.
+
+## License
+
+BSD-3-Clause, see [LICENSE](LICENSE).

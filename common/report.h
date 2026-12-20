@@ -6,7 +6,10 @@
 #include <stdio.h>
 
 #include "pico/stdlib.h"
+/* Only with CUBE_LOG_USB=ON; the SDK then sets LIB_PICO_STDIO_USB. */
+#if LIB_PICO_STDIO_USB
 #include "pico/stdio_usb.h"
+#endif
 #include "hardware/sync.h"
 
 /**
@@ -66,16 +69,24 @@
  * that waits seconds for a console that never comes misses the first
  * slots.
  *
+ * Without USB output (CUBE_LOG_USB=OFF) there is nothing to wait
+ * for; only the 600 ms of quiet remain, so that the start timing is
+ * the same in both builds.
+ *
  * @param max_ms Wait at most this long; then another 600 ms of quiet.
  */
 static inline void console_wait(uint32_t max_ms)
 {
+#if LIB_PICO_STDIO_USB
     const absolute_time_t deadline = make_timeout_time_ms(max_ms);
 
     while (!stdio_usb_connected() &&
            absolute_time_diff_us(get_absolute_time(), deadline) > 0) {
         sleep_ms(50);
     }
+#else
+    (void) max_ms;
+#endif
 
     sleep_ms(600);
 }

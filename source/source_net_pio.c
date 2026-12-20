@@ -98,8 +98,8 @@ void net_init(void)
  *
  * Runs in the quiet phase at the start of the slot, when nothing is
  * in flight anywhere in the network. That is exactly why it is safe:
- * the abandoned send watchdog was dangerous BECAUSE it struck in the
- * middle of a packet.
+ * an earlier send watchdog (since removed) was dangerous BECAUSE it
+ * struck in the middle of a packet.
  */
 void net_rearm(void)
 {

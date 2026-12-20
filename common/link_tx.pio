@@ -45,7 +45,7 @@ tx_start:
     ; job from the CPU.
     pull block            side 0
 
-    ; Only start once the receiver is ready to accept again.
+    ; Only send once the receiver is ready to accept again.
     ;
     ; A gap of fixed width is NOT enough here. A receiver that first
     ; buffers the packet and then passes it on is busy for a long
@@ -54,9 +54,11 @@ tx_start:
     ; comes after the next packet, which never starts. Classic
     ; deadlock.
     ;
-    ; READY high means "I am back at my post". Only then is SELECT
-    ; set, and the packet boundary is thus acknowledged instead of
-    ; clocked.
+    ; SELECT therefore goes high FIRST, and only then does the sender
+    ; wait for READY (tx_bit). The receiver raises READY only once it
+    ; has seen SELECT and sits in its receive loop; waiting for READY
+    ; before raising SELECT would deadlock. The packet boundary is
+    ; thus acknowledged instead of clocked.
 
     ; Bit count into X, setting SELECT at the same time -- the packet
     ; begins. OUT instead of MOV is mandatory: it empties the OSR so

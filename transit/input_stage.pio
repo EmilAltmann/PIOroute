@@ -120,7 +120,7 @@ rx_bit:
 ;
 ; It shifts out whatever is in the OSR -- no matter whether it came
 ; from a link or from the CPU FIFO. The injector therefore jumps
-; straight here instead of occupying the same twelve instructions a
+; straight here instead of occupying the same fourteen instructions a
 ; second time; there would be no room for that in the instruction
 ; budget of PIO0.
 ; ------------------------------------------------------------

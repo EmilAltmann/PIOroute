@@ -9,9 +9,10 @@
  *
  * All boards MUST use the same value. The handshake is fully
  * interlocked (4-phase) and thus in principle independent of the
- * clock, but the STROBE pulses are encoded with a fixed cycle count
- * (nop side 3 [3] = 4 cycles). If the other side runs slower, such a
- * pulse falls below its sampling threshold and a bit is lost.
+ * clock, but the router of a transit node sends its STROBE pulses
+ * with a fixed cycle count (nop side 2 [3] = 4 cycles,
+ * cube_router.pio). If the other side runs slower, such a pulse falls
+ * below its sampling threshold and a bit is lost.
  *
  * Conversion (system clock 125 MHz):
  *

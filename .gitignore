@@ -20,3 +20,9 @@ tools/flash_nuke.uf2
 tools/boards.map
 tools/ports.map
 tools/boards.retired
+
+# Editor settings (local to each machine)
+.vscode/
+
+# Slides of the talk, kept separately
+vortrag/

@@ -62,6 +62,7 @@ that the reset comes right away, and waits until all nodes are back.
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,9 +73,67 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cubelog import ROOT, BUILD, TOOLS, SOURCE, SINK, ALL, serials, ports  # noqa: E402
 
-HOME = Path.home()
-PICOTOOL = HOME / ".pico-sdk/picotool/2.3.0/picotool/picotool"
 NUKE = TOOLS / "flash_nuke.uf2"
+
+# Installation of the Pico extension for VS Code. Every external program
+# is looked for there first, then in PATH; PICO_SDK_PATH and PICOTOOL
+# in the environment override both.
+PICO_HOME = Path.home() / ".pico-sdk"
+
+
+# ------------------------------------------------------------
+# External programs
+# ------------------------------------------------------------
+
+def cmake_version(name):
+    """Version the project pins in CMakeLists.txt (Pico extension block).
+
+    Args:
+        name: Variable, e.g. 'sdkVersion' or 'picotoolVersion'.
+
+    Returns:
+        The value, or None if the variable is not set there.
+    """
+    m = re.search(rf"^set\({name} (\S+)\)", (ROOT / "CMakeLists.txt").read_text(),
+                  re.M)
+    return m.group(1) if m else None
+
+
+def _newest(pattern):
+    """Newest match of a glob under PICO_HOME, by version number.
+
+    Args:
+        pattern: Glob relative to PICO_HOME, e.g. 'cmake/*/bin/cmake'.
+
+    Returns:
+        Path, or None if nothing matches.
+    """
+    def key(path):
+        """Version numbers of the directory below PICO_HOME/<tool>/.
+
+        Args:
+            path: Match of the glob.
+
+        Returns:
+            List of the numbers in the version directory, for sorting.
+        """
+        return [int(n) for n in re.findall(r"\d+", path.relative_to(PICO_HOME).parts[1])]
+    hits = sorted(PICO_HOME.glob(pattern), key=key)
+    return hits[-1] if hits else None
+
+
+def picotool():
+    """Path of picotool: PICOTOOL, the extension's version, or PATH.
+
+    Returns:
+        Path as a string, or None if picotool is not installed.
+    """
+    if os.environ.get("PICOTOOL"):
+        return os.environ["PICOTOOL"]
+    pinned = PICO_HOME / f"picotool/{cmake_version('picotoolVersion')}/picotool/picotool"
+    if pinned.is_file():
+        return str(pinned)
+    return shutil.which("picotool")
 
 
 # ------------------------------------------------------------
@@ -82,16 +141,43 @@ NUKE = TOOLS / "flash_nuke.uf2"
 # ------------------------------------------------------------
 
 def build_env():
-    """Environment for CMake and Ninja from the Pico extension.
+    """Environment for CMake and Ninja.
+
+    CMake and Ninja of the Pico extension come first in PATH (newest
+    version); the SDK is the version CMakeLists.txt pins, unless
+    PICO_SDK_PATH is set.
 
     Returns:
         Copy of os.environ with extended PATH and PICO_SDK_PATH.
     """
     env = dict(os.environ)
-    env["PATH"] = (f"{HOME}/.pico-sdk/cmake/v4.3.4/bin:"
-                   f"{HOME}/.pico-sdk/ninja/v1.13.2:" + env.get("PATH", ""))
-    env.setdefault("PICO_SDK_PATH", f"{HOME}/.pico-sdk/sdk/2.3.0")
+    dirs = [p.parent for p in (_newest("cmake/*/bin/cmake"),
+                               _newest("ninja/*/ninja")) if p]
+    env["PATH"] = os.pathsep.join([str(d) for d in dirs] + [env.get("PATH", "")])
+    sdk = PICO_HOME / f"sdk/{cmake_version('sdkVersion')}"
+    if sdk.is_dir():
+        env.setdefault("PICO_SDK_PATH", str(sdk))
     return env
+
+
+def build_problems(env):
+    """What is missing for building, as readable lines.
+
+    Args:
+        env: Environment from build_env().
+
+    Returns:
+        List of problems; empty if building can start.
+    """
+    path = env.get("PATH")
+    problems = []
+    if not shutil.which("cmake", path=path):
+        problems.append("cmake not found (Pico extension for VS Code, or install cmake)")
+    sdk = env.get("PICO_SDK_PATH")
+    if not sdk or not (Path(sdk) / "external/pico_sdk_import.cmake").is_file():
+        problems.append(f"Pico SDK {cmake_version('sdkVersion')} not found: "
+                        "install it with the Pico extension or set PICO_SDK_PATH")
+    return problems
 
 
 def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
@@ -156,9 +242,21 @@ def build(mode="bench", dut="all", targets="0x7FFE", route="both", rot=0,
     if curve:
         description += ", level plan for load curves"
     log(f"Building {description} ...")
+    env = build_env()
+    problems = build_problems(env)
+    if problems:
+        log("Cannot build:")
+        for p in problems:
+            log(f"    {p}")
+        return False
+    # Ninja only when the build directory is new: CMake refuses to
+    # change the generator of an existing cache.
+    if (not (BUILD / "CMakeCache.txt").exists()
+            and shutil.which("ninja", path=env["PATH"])):
+        options = ["-G", "Ninja"] + options
     for cmd in (["cmake", "-S", str(ROOT), "-B", str(BUILD)] + options,
                 ["cmake", "--build", str(BUILD), "-j8"]):
-        r = subprocess.run(cmd, env=build_env(), capture_output=True, text=True)
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         if r.returncode != 0:
             log("Build failed:")
             log("\n".join((r.stdout + r.stderr).splitlines()[-25:]))
@@ -342,7 +440,11 @@ def via_picotool(ser):
     Args:
         ser: Flash serial number.
     """
-    subprocess.run([str(PICOTOOL), "reboot", "-u", "-f", "--ser", ser],
+    tool = picotool()
+    if not tool:
+        raise FlashError("not reachable over its console, and picotool "
+                         "(fallback) is not installed")
+    subprocess.run([tool, "reboot", "-u", "-f", "--ser", ser],
                    capture_output=True, text=True, timeout=20)
 
 
@@ -641,6 +743,9 @@ def flash(addresses, uf2=None, ser=None, force=False, log=print):
     # The source last: its cube reset at startup must not hit a node in
     # the middle of flashing.
     addresses = sorted(addresses, key=lambda a: a == SOURCE)
+    if not shutil.which("udisksctl"):
+        log("udisksctl not found (package udisks2) -- nothing flashed")
+        return list(addresses)
     wrong = check_ports()
     if wrong:
         log("tools/ports.map does not match the USB ports -- nothing flashed:")

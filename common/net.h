@@ -15,8 +15,8 @@
  *
  * The test modes (mode_*.c) move packets only through the functions
  * net_*. Underneath, the implementation can be swapped (CMake option
- * CUBE_NET): today PIO with routing inside the PIO blocks, later e.g.
- * SPI in PIO with forwarding by the CPU. Slot plan, RUN line, reports
+ * CUBE_NET): PIO with routing inside the PIO blocks, or SPI in PIO
+ * with forwarding by the CPU (spi: polling, spi-irq: interrupts). Slot plan, RUN line, reports
  * and analysis stay identical -- only that makes the variants
  * comparable.
  *

@@ -91,39 +91,6 @@ static inline uint32_t reverse_token(uint32_t token)
 }
 
 /**
- * Target list of a node: index -> dimension, or LOCAL_TARGET.
- * Follows from the address alone.
- */
-#define LOCAL_TARGET 0xFFu
-
-/**
- * @brief Target of a token at a node.
- *
- * The target list follows from the address alone: the dimensions in
- * which the address bit is 0, in ascending order, followed by LOCAL.
- *
- * @param address Address of the node.
- * @param token   Token index 0..3.
- * @return Dimension of the output, or ::LOCAL_TARGET for local
- *         delivery (the first index past the outputs).
- */
-static inline uint target_dimension(uint address, uint token)
-{
-    uint index = 0;
-
-    for (uint d = 0; d < CUBE_DIMENSIONS; ++d) {
-        if (((address >> d) & 1u) == 0u) {
-            if (index == token) {
-                return d;
-            }
-            index++;
-        }
-    }
-
-    return LOCAL_TARGET;    /* first index past the outputs */
-}
-
-/**
  * @brief Which token index leads from a node into a dimension?
  *
  * Outputs are the bits not yet set, counted in ascending order --

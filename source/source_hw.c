@@ -11,7 +11,7 @@
  * @brief Board of the source: RUN line and console.
  *
  * Source node, address 0000. The four outputs are the transport
- * layer's (source_net_pio.c).
+ * layer's (source_net_<impl>.c).
  */
 
 /*

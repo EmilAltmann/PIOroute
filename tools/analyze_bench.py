@@ -64,38 +64,6 @@ def tuples(pool, k):
     return out
 
 
-def token_for(a, dim):
-    """Token index of a in dimension dim (like token_for() in packet.h).
-
-    Args:
-        a: Address in front of the edge.
-        dim: Dimension of the edge.
-
-    Returns:
-        Token index, or DIMS if dim is not an output.
-    """
-    index = 0
-    for d in range(DIMS):
-        if (a >> d) & 1:
-            continue
-        if d == dim:
-            return index
-        index += 1
-    return DIMS
-
-
-def local_token(a):
-    """Token for local delivery at a.
-
-    Args:
-        a: Address.
-
-    Returns:
-        Number of outputs.
-    """
-    return sum(1 for d in range(DIMS) if not (a >> d) & 1)
-
-
 def build_paths():
     """All 152 paths in the order of bench_path_at().
 

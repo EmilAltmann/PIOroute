@@ -34,8 +34,8 @@
  * The modes print it as pc_error / pc_end (WLNODE, NTDUT) without
  * interpreting it.
  *
- * @return PIO: program counters of all state machines, see
- *         node_net_pio.c.
+ * @return Implementation specific, see node_net_<impl>.c (PIO:
+ *         program counters of all state machines).
  */
 uint32_t net_diag(void);
 

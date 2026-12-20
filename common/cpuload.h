@@ -59,7 +59,6 @@
 #define CPULOAD 0                     /**< 1: measure the CPU load (set by CMake) */
 #endif
 
-#define CPULOAD_SEND_MS    SLOT_SEND_MS  /**< Length of the send window in ms */
 #define CPULOAD_QUIET_GAP_MS  100u    /**< From the end of sending to the quiet window in ms */
 #define CPULOAD_QUIET_MS      240u    /**< Length of the quiet window in ms */
 #define CPULOAD_NOIRQ_MS       40u    /**< Length of the window with interrupts off in ms */

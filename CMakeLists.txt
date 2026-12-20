@@ -16,7 +16,16 @@ set(PICO_BOARD pico CACHE STRING "Board type")
 
 cmake_minimum_required(VERSION 3.13)
 
-include($ENV{PICO_SDK_PATH}/external/pico_sdk_import.cmake)
+# The SDK: from the Pico extension block above, otherwise from the
+# environment variable PICO_SDK_PATH.
+if(NOT PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+endif()
+if(NOT PICO_SDK_PATH)
+    message(FATAL_ERROR "Pico SDK not found: install it with the Pico "
+                        "extension for VS Code or set PICO_SDK_PATH")
+endif()
+include(${PICO_SDK_PATH}/external/pico_sdk_import.cmake)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -275,6 +284,8 @@ function(cube_firmware target net_prefix)
 
     target_include_directories(${target} PRIVATE
         ${CMAKE_SOURCE_DIR}/common)
+
+    target_compile_options(${target} PRIVATE -Wall -Wextra)
 
     target_compile_definitions(${target} PRIVATE
         CUBE_COMMIT="${CUBE_COMMIT}"

@@ -16,7 +16,7 @@
 ; Shifting out onto the internal link is bit for bit the same as in
 ; the input stage. Since PIO instruction memory is shared per block,
 ; the injector simply jumps into the stage's relay part instead of
-; duplicating it -- otherwise the twelve instructions would not fit.
+; duplicating it -- otherwise the fourteen instructions would not fit.
 ;
 ; The jump target is only known at run time and is patched into the
 ; last instruction by the CPU. Likewise, the wrap of this SM is set
@@ -60,7 +60,8 @@ have_packet:
     ; Packet from the CPU FIFO into the OSR.
     pull block
 
-    ; Into the shared relay part of the input stage. The CPU patches
-    ; the target before loading.
+    ; Into the shared relay part of the input stage. The target is only
+    ; known after loading; the CPU overwrites this instruction in
+    ; instruction memory (load_injector).
     jmp 0
 .wrap

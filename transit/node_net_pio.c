@@ -54,7 +54,7 @@
 
 /* Where the programs are; needed by the rearm. */
 static uint input_offset;             /**< load address of the input stage */
-static uint relay_offset;             /**< load address of the injector */
+static uint injector_offset;          /**< load address of the injector */
 static uint router_offset;            /**< load address of the router */
 
 /**
@@ -112,10 +112,9 @@ static uint load_router(PIO pio)
     for (uint t = 0; t < 4; ++t) {
         uint16_t target;
 
+        /* The token after the outputs and all invalid ones: local. */
         if (t < output_count) {
             target = forward_offset[t];
-        } else if (t == output_count) {
-            target = cube_router_offset_local_deliver;
         } else {
             target = cube_router_offset_local_deliver;
         }
@@ -401,10 +400,10 @@ void net_init(void)
      * behaves exactly like a plain token passer -- so a separate
      * program for that is no longer needed.
      */
-    relay_offset = load_injector(pio0, input_offset);
+    injector_offset = load_injector(pio0, input_offset);
 
     for (uint sm = input_count; sm < 4; ++sm) {
-        init_injector(pio0, sm, relay_offset, input_offset);
+        init_injector(pio0, sm, injector_offset, input_offset);
     }
 
     /*
@@ -478,7 +477,7 @@ void net_rearm(void)
     }
 
     for (uint sm = input_count; sm < 4; ++sm) {
-        pio_sm_exec(pio0, sm, pio_encode_jmp(relay_offset));
+        pio_sm_exec(pio0, sm, pio_encode_jmp(injector_offset));
     }
 
     /*
@@ -530,9 +529,9 @@ uint32_t net_diag(void)
         const uint pc = pio_sm_get_pc(pio0, sm);
         uint code;
 
-        if (pc >= relay_offset &&
-            pc < relay_offset + injector_program.length) {
-            code = 32u + (pc - relay_offset);
+        if (pc >= injector_offset &&
+            pc < injector_offset + injector_program.length) {
+            code = 32u + (pc - injector_offset);
         } else {
             code = (pc - input_offset) & 31u;
         }

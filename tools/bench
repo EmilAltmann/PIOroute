@@ -223,10 +223,14 @@ cmd_node() {
 # Workload: same recording, different slot plan.
 cmd_workload() {
     local levels strat
-    levels="$(sed -n 's/^#define WL_LEVELS[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
-              "$ROOT/common/workload.h")"
-    strat="$(sed -n 's/^#define WL_STRATEGIES[[:space:]]\+\([0-9]\+\)u\?.*/\1/p' \
-              "$ROOT/common/workload.h")"
+    # Default level plan only; load curves (CUBE_WL_CURVE) are
+    # recorded with longrun.py --curve.
+    levels="$(const workload.h WL_LEVELS_DEFAULT)"
+    strat="$(const workload.h WL_STRATEGIES)"
+    if [ -z "$levels" ] || [ -z "$strat" ]; then
+        echo "Cannot read WL_LEVELS_DEFAULT/WL_STRATEGIES from common/workload.h" >&2
+        exit 1
+    fi
     SLOTS=$(( levels * strat ))
     PASS_S=$(( SLOTS * SLOT_MS / 1000 ))
     TITLE="Workload"
@@ -250,11 +254,12 @@ for i in range(a, min(b + 1, len(m.PATHS))):
 PY
 }
 
-case "${1:-run}" in
+case "${1:-}" in
     run)       shift; cmd_run "$@" ;;
     workload)  shift; cmd_workload "$@" ;;
     node)      shift; cmd_node "$@" ;;
     analyze)   shift; cmd_analyze "$@" ;;
     plan)      shift; cmd_plan "$@" ;;
-    *) echo "Usage: bench {run [passes] [dir] | workload [passes] [dir] | node <addr|all> [passes] | analyze <dir> | plan [from] [to]}" >&2 ;;
+    *) echo "Usage: bench {run [passes] [dir] | workload [passes] [dir] | node <addr|all> [passes] | analyze <dir> | plan [from] [to]}" >&2
+       exit 1 ;;
 esac

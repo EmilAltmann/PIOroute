@@ -233,7 +233,10 @@ def plot(lines, runs, path):
         runs: Labels in their order (fixes the colours).
         path: PNG file.
     """
-    import matplotlib
+    try:
+        import matplotlib
+    except ImportError:
+        sys.exit("--plot needs matplotlib (e.g. apt install python3-matplotlib)")
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 

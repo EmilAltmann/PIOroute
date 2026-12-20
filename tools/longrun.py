@@ -56,7 +56,7 @@ What the program does
   tools/boards.map, and reconnects after every reset.
 
 * It resets the cube and then lets the workload run endlessly: 24 slots
-  per pass, all load levels, both routings, random processing time
+  per pass (388 with --curve), all load levels, both routings, random processing time
   0..100 us per node.
 
 * Every slot is analyzed right away: source (WLTX), 14 nodes (WLNODE)
@@ -96,13 +96,12 @@ What the program does
 Stop with Ctrl+C -- the report is then finalised.
 Overnight, best start it with sleep inhibited:
 
-    systemd-inhibit --what=sleep:idle python3 tools/longrun.py
+    systemd-inhibit --what=sleep:idle:handle-lid-switch python3 tools/longrun.py
 """
 
 import argparse
 import collections
 import csv
-import glob
 import os
 import selectors
 import signal
@@ -230,8 +229,7 @@ class Board:
             Path under /dev/serial/by-id/, or None if the board is not on
             USB.
         """
-        g = glob.glob(f"/dev/serial/by-id/*_{self.ser}-if00")
-        return g[0] if g else None
+        return firmware.tty(self.ser)
 
     def open(self):
         """Open the console and switch it to raw mode.
@@ -693,10 +691,18 @@ class LongRun:
         reconnecting.
         """
         self.source_reboots += 1
-        subprocess.run([str(firmware.PICOTOOL), "reboot", "-f", "--ser",
-                        self.boards[SOURCE].ser],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=20)
+        tool = firmware.picotool()
+        if not tool:
+            self.event("picotool not installed -- source not restarted")
+            return
+        try:
+            subprocess.run([tool, "reboot", "-f", "--ser",
+                            self.boards[SOURCE].ser],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.event(f"picotool failed ({e}) -- source not restarted")
+            return
         # After the restart the source resets the cube by itself, but we
         # may miss the message about it. That is why an 'r' is sent again
         # after reconnecting.

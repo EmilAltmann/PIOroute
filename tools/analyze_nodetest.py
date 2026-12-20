@@ -14,24 +14,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cubelog import SLOT_SEND_MS, fields, log_lines, version_text  # noqa: E402
-KIND = {0: "local", 1: "forward", 2: "injected"}
-
-
-def stream_name(i):
-    """Readable name of a node test stream.
-
-    Args:
-        i: Stream number (nt_stream()).
-
-    Returns:
-        e.g. 'forward D0->D2'.
-    """
-    k, e, a = i >> 4, (i >> 2) & 3, i & 3
-    if k == 0:
-        return f"local   from D{e}"
-    if k == 1:
-        return f"forward D{e}->D{a}"
-    return f"injected ->D{a}"
 
 
 def read_reports(directory):

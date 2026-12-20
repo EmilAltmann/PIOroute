@@ -9,7 +9,7 @@
  *
  * ONE firmware image for all transit nodes. The node address decides
  * which dimensions are inputs and which are outputs; the transport
- * (node_net_pio.c) builds on that.
+ * (node_net_<impl>.c) builds on that.
  */
 
 uint input_dim[CUBE_DIMENSIONS];

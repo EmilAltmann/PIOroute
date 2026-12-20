@@ -1,6 +1,6 @@
 # PIO cube: setup, protocol, tools
 
-As of: 2026-12-10. This document records what the setup looks like,
+As of: 2026-12-20. This document records what the setup looks like,
 how the nodes talk to each other, which assumptions were made and
 where the limits are. It is meant to be extended -- please put new
 findings into the matching section, open questions into
@@ -54,9 +54,11 @@ the boards apart from a shared RUN line.
 ```
 common/        shared headers and PIO programs
   packet.h       packet geometry, tokens, pin assignment, helpers
-  link_config.h  PIO clock divider (LINK_CLKDIV)
+  link_config.h  PIO clock dividers (LINK_CLKDIV, SPI_CLKDIV)
   link_tx.pio    link sender (source)
   link_rx.pio    link receiver (sink)
+  spi_link.pio   SPI transport: spi_source (source), spi_slave (receiver)
+  spi_link.h     SPI transport: setting up those state machines
   net.h          transport layer: contract of every implementation
   slot.h         common schedule: clock, slots, send window
   report.h       handing slot reports to core 1, console
@@ -70,21 +72,27 @@ source/        firmware of the source 0000
   source_hw.c/.h   board: RUN line, console
   source_net.h     transport of the source (four outputs)
   source_net_pio.c/.h  PIO implementation: four send SMs
+  source_net_spi.c/.h  SPI implementation
   mode_*.c         one file per test mode
 transit/       firmware of the transit nodes (one code, address by define)
   main.c           startup
   node_hw.c/.h     board: address, topology, output wiring
   node_net.h       transport of a transit node
   node_net_pio.c/.h  PIO implementation: router, input stages, injector
+  node_net_spi.c/.h  SPI implementation: forwarding by the CPU
   mode_*.c         one file per test mode
   fault.h          fault injection: extra strobe pulse (CUBE_FAULT)
   input_stage.pio  input stage (PIO0)
   injector.pio     injector / token passer (PIO0)
   cube_router.pio  router (PIO1)
+  spi_master.pio   SPI sender of a transit node (CUBE_NET=spi)
 sink/          firmware of the sink 1111
-  main.c, sink_hw.h, sink_net.h, sink_net_pio.c/.h, mode_*.c   as above
+  main.c, sink_hw.h, sink_net.h, sink_net_pio.c/.h,
+  sink_net_spi.c/.h, mode_*.c                                as above
 tools/         flashing, recording, analysis
 measurements/  raw logs and analyses per run (local)
+CMakeLists.txt build of all three firmwares, CMake options (7.1)
+Doxyfile       Doxygen configuration for the firmware
 README.md      introduction and quick start
 DOCUMENTATION.md  this document
 ```
@@ -96,8 +104,7 @@ English. The output formats of the firmware (`BENCH ...`,
 `WLNODE ...`) are interfaces to the tools and are not changed in
 passing. Logs of the earlier German firmware remain readable:
 `tools/cubelog.py` translates their field names and values
-(`OLD_KEYS`, `OLD_VALUES`), the German state is kept as the git tag
-`german-final`.
+(`OLD_KEYS`, `OLD_VALUES`).
 
 **Python (`tools/*.py`): docstrings according to PEP 257 in Google
 style.** Every module, every class and every function has a docstring.
@@ -152,8 +159,8 @@ have to be carried over or recreated by hand:
 | board mapping | `tools/boards.map`, `tools/ports.map`, `tools/boards.retired` | serial numbers and USB ports of this setup | recreate from the `*.example` templates (8.5); `ports.map` again after every replugging |
 | factory reset image | `tools/flash_nuke.uf2` | third-party binary | download from pico-examples (README) |
 | build directory | `build/` | absolute paths of this machine | rebuilt by `tools/firmware.py` |
+| editor settings | `.vscode/` | depend on the local installation | the Pico extension for VS Code creates them |
 | measurement plans | `measurements/plan-*/plan.py`, `measurements/rot-20261124/*.sh` | belong to their runs | the commands they ran are given in 10.13, 10.14 and 10.16 |
-| git worktree | `measurements/plan-20261121/tree` | checkout of b47d2d1 for the plan of 10.13/10.14 | do not copy; remove with `git worktree remove` (11) |
 
 System settings outside the project: Pico SDK 2.3.0 (README),
 ModemManager disabled (8.6), USB topology (2).
@@ -380,8 +387,9 @@ bits of data, which it forwards or delivers locally.
 
 ### 3.5 Clock
 
-`LINK_CLKDIV 1.0` (`common/link_config.h`), so all PIO SMs run at the
-system clock (8 ns per cycle at 125 MHz). **All boards must have the
+`LINK_CLKDIV 1.0` (`common/link_config.h`), so with `CUBE_NET=pio` all
+PIO SMs run at the system clock (8 ns per cycle at 125 MHz). With the
+SPI transport only the senders are slower (`SPI_CLKDIV 2.0`, 4). **All boards must have the
 same value**, otherwise the fixed strobe falls below the sampling
 threshold of the other side.
 
@@ -424,7 +432,10 @@ The contract every implementation keeps (`net.h`):
   lines into their idle state; only called when nothing is in flight.
 
 The functions on the packet path are `static inline` in the
-implementation's header, so the transport costs no call. What is not
+implementation's header, so the transport costs no call. Exception:
+with plain `spi`, `net_receive()` and `net_inject()` of the transit
+node are ordinary functions in RAM (`node_net_spi.h`), because they
+carry the forwarding loop. What is not
 transport stays on the board side: RUN line and console of the source
 (`source_hw.c`), topology and output wiring of the transit nodes
 (`node_hw.c/.h`). `net_diag()` is the word the reports carry as
@@ -775,8 +786,9 @@ all boards report the same state. After every commit CMake
 reconfigures by itself on the next build, so that the identification
 does not go stale.
 
-Precedence in `cube_firmware()`: `CUBE_NODETEST` -> `CUBE_WORKLOAD` ->
-single-path benchmark (default if nothing is set).
+Precedence (the `CUBE_MODE` block in `CMakeLists.txt`):
+`CUBE_NODETEST` -> `CUBE_WORKLOAD` -> single-path benchmark (default
+if nothing is set).
 
 ### 7.1 CMake options
 
@@ -795,7 +807,7 @@ single-path benchmark (default if nothing is set).
 | `CUBE_CYCLES`           | `OFF`     | workload: cycle accounting of core 0 on the transit nodes (7.3). The `VERSION` line then carries `cycles=on`, `WLNODE` the `cyc_*` and `net_*` fields |
 | `CUBE_WL_CURVE`         | `OFF`     | workload: level plan for load curves, 194 levels instead of 12 (7.3). The `VERSION` line then carries `levels=curve` |
 | `CUBE_CYCLES_PASS`      | `OFF`     | workload, only with `CUBE_CYCLES=ON`: time whole passes of the main loop by kind instead of the transport calls (7.3). The `VERSION` line then carries `cycles=pass`, `WLNODE` also `cyc_pass`, `cyc_pass_w`, `cyc_bnd` |
-| `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC |
+| `CUBE_LOG_USB`          | `ON`      | debug output over USB CDC. `OFF` leaves only the UART; the tools read the USB console, so `OFF` is only for runs observed over UART0 |
 | `CUBE_LOG_UART`         | `ON`      | debug output over UART0 (GP0/GP1) |
 | `CUBE_LOG_BAUD`         | `1000000` | baud rate of the UART output |
 
@@ -1052,7 +1064,10 @@ Course of a run:
    `measurements/workload-<date>` or `measurements/node-<addr>-<date>`.
 
 `run` and `workload` assume that the boards carry the matching
-firmware (`firmware.py deploy` or `deploy --workload`).
+firmware (`firmware.py deploy` or `deploy --workload`). `workload`
+records the default level plan (24 slots, 48 s per pass); load curves
+(`CUBE_WL_CURVE`) are recorded with `longrun.py --curve`. Without a
+command `bench` only prints its usage.
 
 ### 8.2 `tools/cube` -- boards with running firmware
 
@@ -1080,13 +1095,24 @@ convenient shorthand.
 The **only** way to build firmware and put it on boards; all other
 tools call it.
 
+External programs: CMake, Ninja and the SDK come from the Pico
+extension for VS Code (`~/.pico-sdk`), CMake and Ninja in their newest
+version there, the SDK and picotool in the version `CMakeLists.txt`
+pins (`sdkVersion`, `picotoolVersion`). Otherwise from `PATH`;
+`PICO_SDK_PATH` and `PICOTOOL` in the environment override both. A
+new build directory is created with Ninja if it is available. If
+something is missing, `build` says what instead of failing in CMake;
+without `udisksctl` nothing is flashed. picotool is only needed as a
+fallback (BOOTSEL when the console does not answer, restarting the
+source in `longrun.py`).
+
 | Command | Effect |
 |---|---|
 | `firmware.py build [options]` | build, all CMake options set explicitly |
 | `firmware.py flash [all\|ADDR ...]` | flash boards with the current build |
 | `firmware.py flash --uf2 FILE ADDR ...` | a particular image, e.g. `tools/flash_nuke.uf2` |
 | `firmware.py flash --ser SER --force ADDR` | deliberately one particular board, without checking the product name |
-| `firmware.py deploy [options]` | build and flash all 16 |
+| `firmware.py deploy [options] [all\|ADDR ...]` | build and flash all 16, or only the given boards |
 
 Options: `--workload`, `--nodetest ADDR|all`, `--targets MASK`,
 `--route both|e-cube|balanced`, `--rot N`, `--no-rearm`
@@ -1158,8 +1184,9 @@ repository has templates (`tools/boards.map.example`,
 `tools/ports.map.example`): one address and value per line, separated
 by a space, without comments. Setup:
 
-- `boards.map`: plug in boards with any cube firmware,
-  `tools/cube list` enters them. The serial number comes from the
+- `boards.map`: start with an empty file (the template only shows the
+  format), plug in boards with any cube firmware, `tools/cube list`
+  appends them. The serial number comes from the
   flash chip and stays the same when reflashing.
 - `ports.map`: the sysfs port per board, e.g. from
   `ls -l /dev/serial/by-id/` and `udevadm info`. Whoever plugs a board
@@ -1181,7 +1208,7 @@ still suspends the machine and ends the run.
 | Option             | Default  | Effect |
 |--------------------|----------|--------|
 | `--hours H`        | 0        | planned duration, 0 = until Ctrl+C |
-| `--error-reset N`  | 2        | reset after N faulty slots in a row; with `--fault` 3 * N |
+| `--error-reset N`  | 2        | reset after N faulty slots in a row; with `--fault NODE:extra:K` the default is 3 * K |
 | `--max-epoch MIN`  | 30       | scheduled reset (precaution against drift) |
 | `--max-skew-ms`    | 75       | largest span of the slot boundaries of all boards |
 | `--flash`          | off      | build the workload firmware first and flash all boards |
@@ -1265,9 +1292,15 @@ upper bound instead.
 
 ### 8.7 Analysis scripts
 
-Call each as `python3 tools/<script> <dir> [window_ms]`; without it the
-measurement window from `common/slot.h` applies. All of them also read
-the raw logs of `longrun.py` (`<dir>/raw/`) and then separate by epoch.
+`analyze_workload.py` and `analyze_nodetest.py` are called as
+`python3 tools/<script> <dir> [window_ms]`; without `window_ms` the
+measurement window from `common/slot.h` applies. Both also read the raw
+logs of `longrun.py` (`<dir>/raw/`) and then separate by epoch.
+`analyze_bench.py <dir>` reads the `*.log` files of a `bench` run. The
+long-run scripts read the CSV files `longrun.py` writes (`slots.csv`,
+`cycles.csv`) and take the arguments given in the table.
+`analyze_curve.py --plot` needs matplotlib; everything else uses the
+standard library only.
 Shared building blocks (paths, constants from the headers, board
 mapping, splitting log lines, reading logs of the German firmware) live
 in `tools/cubelog.py`.
@@ -2138,41 +2171,33 @@ Each case cost one extra reset and no measurement.
 
 ## 11. Open points
 
-- [ ] Find the cause of the rare PIO bit slip on `0000 -> 1000` (10.15),
-      with a targeted test of this edge under load. The rotation test
+### 11.1 Faults under investigation
+
+- [ ] Lost packets and bit slips on `0100 -> 1100` (10.5, 10.16): the
+      same traffic loses whole packets there and not on
+      `0010 -> 0110`; the losses are tied to the edge, not to the
+      traffic pattern. **Status:** currently being narrowed down.
+      Probably caused by the hardware, because the edge worked
+      completely in earlier tests. Next steps: check the four wires,
+      look at READY at `0100` (GP17) with a scope if possible, then
+      repeat stage 5 (`--rot 1 --targets 0x7100`, 30 min, before: 9-23
+      faulty slots) as a before/after comparison.
+- [ ] Rare bit slips on `0011 -> 1011` (~1e-9, only in saturation,
+      10.5) -- the second router edge in D3 besides `0100 -> 1100`.
+- [ ] Rare PIO bit slip on `0000 -> 1000` (10.15): find the cause with
+      a targeted test of this edge under load. The rotation test
       planned for it (2026-11-24) turned up the losses of 10.16 first
       and was stopped after 9 minutes; the slip itself has not been
       reproduced since.
-- [ ] Check the wiring of `0100 -> 1100` (10.16): the same traffic
-      loses whole packets there and not on `0010 -> 0110`. Check the
-      four wires, look at READY at `0100` (GP17) with a scope if
-      possible, then repeat stage 5 (`--rot 1 --targets 0x7100`, 30 min,
-      before: 9-23 faulty slots) as a before/after comparison.
 - [ ] Unplanned resets about 20 s after an epoch start: `0001`/`0010`
       deliver nothing, then "node 0011 has not reported" (10.13, 10.16;
       three times 2026-11-22..24, with `spi-irq` and with PIO). Probably
       USB re-enumeration; costs one reset each, no data.
-- [ ] `tools/analyze_curve.py --plot` joins the `max` point (unpaced
-      source) to the paced levels with a line, which reads like one more
-      level. For the report a separate plot was used that shows `max`
-      as a marker (10.14); the tool should do the same.
-- [ ] Remove the worktree `measurements/plan-20261121/tree` (detached at
-      b47d2d1, used by the measurement plan of 10.13/10.14) with
-      `git worktree remove` once it is no longer needed.
-- [ ] Check the old source Pico (noted in `tools/boards.retired`) on a
-      test bench, to tell board and cable apart as the cause.
-- [ ] Decouple the input stage (hand the token on after reception
-      instead of after forwarding), to raise the ~75k/s limit per node
-      -- so far fails on the instruction budget of PIO0.
-- [ ] Error detection in the packet (e.g. parity/marker) and
-      resynchronisation of the framing without a slot change.
-- [x] Removed the old edge run and the two-board prototypes
-      (2026-10-15). The backup of the state before is kept outside the
-      project.
-- [x] Code rework, part 1 (2026-10-22): one file per mode, a hardware
-      layer per firmware, a common schedule (`slot.h`) and report
-      handover (`report.h`). Builds without warnings with `-Wall
-      -Wextra`.
+- [ ] Check the old source Pico on a test bench, to tell board and
+      cable apart as the cause of its faults.
+
+### 11.2 Open measurement questions
+
 - [ ] Node test, single input with 0 % local and injection: the
       throughput jumps from slot to slot between two stable values
       (tool: ~101 400 or ~89 700 packets/s), independent of the
@@ -2180,34 +2205,53 @@ Each case cost one extra reset and no measurement.
       likewise already in the runs of 13 Oct). Probably the order of
       injector and input stage in the token ring locks into one of two
       phases. Unexplained.
+- [ ] Is the rearm at every slot still needed? Since the fixes to
+      READY and the invalid tokens, a bit slip stayed within 1-2 packets
+      in the long run (10.5). 12 h with and without rearm (2026-11-11/12)
+      showed no fault at all; deliberate faults with `CUBE_FAULT`
+      (section 4, 2026-11-12) of the kind `extra` (+1 bit) on
+      `0100 -> 1100` each cost 1-2 packets in their slot, the following
+      slot was error-free -- with rearm 61 of 61, without rearm 74 of 74
+      and, with the READY condition, 83 of 83. The framing recovers at
+      the next packet by itself; no state machine hung. Open: a lost
+      strobe (`drop`, -1 bit), where the receiver waits in the middle of
+      a packet. Option `CUBE_REARM=OFF` / `longrun.py --no-rearm`.
+- [ ] PIO workload maximum (138.4k / 102.8k) only reaches 51 / 66 % of
+      the capacity model; model the token ring of the input stage with
+      several active inputs (10.12).
+
+### 11.3 Ideas, not yet implemented
+
+- [ ] Decouple the input stage (hand the token on after reception
+      instead of after forwarding), to raise the ~75k/s limit per node
+      -- so far fails on the instruction budget of PIO0.
+- [ ] Error detection in the packet (e.g. parity/marker) and
+      resynchronisation of the framing without a slot change.
+- [ ] Bidirectional ring from 2:2 nodes: a transit node with two inputs
+      and two outputs has the structure of a ring node with one link in
+      each direction. Build a ring from such nodes and work out what
+      routing and tokens need for it.
+- [ ] Compensate the start offset of the nodes (~33 ms) in the source,
+      so that the START window is fully available as drift reserve
+      again.
+- [ ] `tools/analyze_curve.py --plot` joins the `max` point (unpaced
+      source) to the paced levels with a line, which reads like one more
+      level; `max` should be drawn as a separate marker (10.14).
+
+### 11.4 Done
+
+- [x] Removed the old edge run and the two-board prototypes
+      (2026-10-15).
+- [x] Code rework, part 1 (2026-10-22): one file per mode, a hardware
+      layer per firmware, a common schedule (`slot.h`) and report
+      handover (`report.h`). Builds without warnings with `-Wall
+      -Wextra` (set in `CMakeLists.txt`).
 - [x] Flashing all boards: 0010 failed regularly. The cause was the
       start reset of the source flashed first (8.4). Flashing paths
       unified in `tools/firmware.py` (2026-10-22).
-- [ ] Narrow down rare bit slips on router edges in D3
-      (`0100 -> 1100`, `0011 -> 1011`, ~1e-9, only in saturation), see
-      10.5. 2026-11-24: on `0100 -> 1100` whole packets are lost as
-      well, tied to the edge and not to the traffic pattern (10.16).
 - [x] Long run with periodic reset: `tools/longrun.py` (8.6).
 - [x] Code, tools and documentation translated to English (2026-10-28);
-      the German state is kept as the tag `german-final`, old logs stay
-      readable (section 1, conventions).
-- [ ] Is the rearm at every slot still needed? Since the fixes to
-      READY and the invalid tokens, a bit slip stayed within 1-2 packets
-      in the long run (10.5); whether a state machine can still hang
-      permanently is open. Option `CUBE_REARM=OFF` / `longrun.py
-      --no-rearm` (2026-11-10); to be measured against the edge test,
-      phase 1 (`--targets 0x1800 --route e-cube`), with and without
-      rearm. Isolated faulty slots -> the rearm is not needed;
-      consecutive faulty slots -> a fault carries over, `pc_end` shows
-      where. 12 h with and without rearm (2026-11-11/12): no fault at
-      all, so the question stays open; therefore deliberate faults with
-      `CUBE_FAULT` (section 4, 2026-11-12). Result for `extra` (+1 bit)
-      on `0100 -> 1100`: every hit cost 1-2 packets in its slot, the
-      following slot was error-free -- with rearm 61 of 61, without
-      rearm 74 of 74 and, with the READY condition, 83 of 83. The
-      framing recovers at the next packet by itself; no state machine
-      hung. Open: a lost strobe (`drop`, -1 bit), where the receiver
-      waits in the middle of a packet.
+      old logs stay readable (section 1, conventions).
 - [x] PIO transit nodes seemed to spend ~460 cycles per request more
       than the SPI variants (10.9, budget). Resolved by timing whole
       passes (2026-11-19, 10.10): an artefact of the budget model; per
@@ -2218,12 +2262,6 @@ Each case cost one extra reset and no measurement.
       79 -> 24 cycles per pass, 93 -> 31 per word). The handler still
       finds ~1 word per interrupt, so batching would only help near
       `max`.
-- [ ] PIO workload maximum (138.4k / 102.8k) only reaches 51 / 66 % of
-      the capacity model; model the token ring of the input stage with
-      several active inputs (10.12).
-- [ ] Compensate the start offset of the nodes (~33 ms) in the source,
-      so that the START window is fully available as drift reserve
-      again.
 
 ---
 
@@ -2485,8 +2523,8 @@ do; this appendix shows *how* the programs do it.
 Reading order: A.1 to A.4 are the basics, which the later sections
 build on. After that, each program can be read on its own. The
 programs of the PIO transport come first (A.5 to A.9), then those of
-the SPI transport (A.10 to A.12). A.13 follows one packet through the
-network.
+the SPI transport (A.10 to A.12). A.13 lists what the CPU does around
+the programs, A.14 follows one packet through the network.
 
 The addresses in the listings are the ones the assembler `pioasm`
 assigns (relative to the program's load address). The CPU reports

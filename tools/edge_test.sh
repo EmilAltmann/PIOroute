@@ -36,7 +36,7 @@
 #   phase 2 clean                         -> edge, not target node
 #
 # Ctrl+C ends the running phase cleanly and aborts the series.
-# Overnight:  systemd-inhibit --what=sleep:idle tools/edge_test.sh
+# Overnight:  systemd-inhibit --what=sleep:idle:handle-lid-switch tools/edge_test.sh
 # ============================================================
 
 set -u
